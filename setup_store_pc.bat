@@ -49,11 +49,12 @@ if errorlevel 1 (
   schtasks /Run /TN "LakshmiSahasraJobCard" >nul 2>&1
 )
 
-echo [4/4] Creating Desktop shortcut...
+echo [4/4] Checking Desktop shortcut...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$ws = New-Object -ComObject WScript.Shell; " ^
   "$desktop = [Environment]::GetFolderPath('Desktop'); " ^
   "$lnkPath = Join-Path $desktop 'Lakshmi Sahasra Job Card.lnk'; " ^
+  "if (Test-Path $lnkPath) { Write-Host 'Keeping existing Desktop shortcut:' $lnkPath } else { " ^
   "$sc = $ws.CreateShortcut($lnkPath); " ^
   "$sc.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'; " ^
   "$sc.Arguments = '\"' + (Join-Path '%APP_DIR%' 'open_app.vbs') + '\"'; " ^
@@ -61,7 +62,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$sc.WindowStyle = 1; " ^
   "$sc.Description = 'Lakshmi Sahasra Tyre Zone - Job Card'; " ^
   "$sc.IconLocation = '%SystemRoot%\System32\shell32.dll,21'; " ^
-  "$sc.Save();"
+  "$sc.Save(); " ^
+  "Write-Host 'Created Desktop shortcut:' $lnkPath }"
 
 echo.
 echo Setup complete! Double-click "Lakshmi Sahasra Job Card" on the Desktop.
