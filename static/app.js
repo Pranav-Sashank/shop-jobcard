@@ -804,7 +804,21 @@
   async function handleNewCard() {
     await refreshStatus();
     clearJobCard();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    if ($("sidePhoneInput")) $("sidePhoneInput").focus({ preventScroll: true });
     showToast("Ready for new job card.");
+  }
+
+  function scrollToJobCard(focusEl = null) {
+    const target = $("jobcardSection") || $("printableJobCard");
+    if (target && target.scrollIntoView) {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    if (focusEl && typeof focusEl.focus === "function") {
+      setTimeout(() => {
+        try { focusEl.focus({ preventScroll: true }); } catch (_) { focusEl.focus(); }
+      }, 220);
+    }
   }
 
   $("btnNewCard").addEventListener("click", handleNewCard);
@@ -869,6 +883,7 @@
         tbody.querySelectorAll("tr").forEach((r) => r.classList.remove("selected-visit-row"));
         tr.classList.add("selected-visit-row");
         applyVehicleSelection(v, savedEmail);
+        scrollToJobCard($("jcOdometer"));
       });
       tbody.appendChild(tr);
     });
@@ -893,7 +908,7 @@
     return { valid: false, mode: hasLetters ? "regn" : "phone", query: raw };
   }
 
-  async function runPhoneLookup(rawInput, { force = false } = {}) {
+  async function runPhoneLookup(rawInput, { force = false, fromSide = false } = {}) {
     const parsed = parseLookupInput(rawInput);
     if (!parsed.valid) {
       if (activeLookupController) {
@@ -951,15 +966,19 @@
 
       if (visits.length === 0) {
         const label = mode === "regn" ? `vehicle ${query}` : `customer number ${query}`;
-        $("sideLookupStatus").textContent = `New ${label} — no previous visits found.`;
+        $("sideLookupStatus").textContent = `New ${label} — no previous visits found. Continue in the Job Card below.`;
         $("vehicleOptionsBox").classList.add("hidden");
         $("visitsHistoryBox").classList.add("hidden");
         $("sideCreateNewPrompt").innerHTML = `No history found for <strong>${escapeHtml(query)}</strong>.`;
+        $("btnSideCreateNew").textContent = "Go to Job Card";
         $("sideCreateNewBox").classList.remove("hidden");
+        if (fromSide) {
+          transferLookupToNewJobCard({ scroll: true });
+        }
         return;
       }
 
-      $("sideLookupStatus").textContent = `Found ${vehicles.length} vehicle(s) (${visits.length} visit(s)) for ${query}. Click any vehicle or visit row to fill.`;
+      $("sideLookupStatus").textContent = `Found ${vehicles.length} vehicle(s) (${visits.length} visit(s)) for ${query}. Click any vehicle or visit row to fill the Job Card below.`;
 
       if (vehicles.length > 0) {
         $("vehicleOptionsBox").classList.remove("hidden");
@@ -977,6 +996,7 @@
             btn.classList.add("active");
             applyVehicleSelection(veh, savedEmail);
             renderVisitsForVehicle(veh, visits, savedEmail);
+            scrollToJobCard($("jcOdometer"));
           });
           vList.appendChild(btn);
 
@@ -992,6 +1012,7 @@
 
       const newPromptTarget = mode === "regn" && state.lookupPhone ? state.lookupPhone : query;
       $("sideCreateNewPrompt").innerHTML = `New car / vehicle for <strong>${escapeHtml(newPromptTarget)}</strong>?`;
+      $("btnSideCreateNew").textContent = "Create New Vehicle";
       $("sideCreateNewBox").classList.remove("hidden");
     } catch (err) {
       if (err && err.name === "AbortError") return;
@@ -1006,7 +1027,7 @@
     }
   }
 
-  $("btnSideCreateNew").addEventListener("click", () => {
+  function transferLookupToNewJobCard({ scroll = true } = {}) {
     const parsed = parseLookupInput($("sidePhoneInput").value);
     const phone = state.lookupPhone || (parsed.mode === "phone" ? parsed.query : "");
     const regn = state.lookupRegn || (parsed.mode === "regn" ? parsed.query : "");
@@ -1033,16 +1054,21 @@
       if (existingCustomer.name) $("jcName").value = existingCustomer.name;
       if (existingCustomer.area) $("jcAddress").value = existingCustomer.area;
       if (state.lookupEmail) $("jcEmail").value = state.lookupEmail;
-      $("jcVehicleMakeModel").focus();
+      if (scroll) scrollToJobCard($("jcVehicleMakeModel"));
+      else $("jcVehicleMakeModel").focus();
       showToast(`Loaded customer for ${phone || regn} — enter new vehicle details.`);
     } else if (regn) {
-      $("jcName").focus();
+      if (scroll) scrollToJobCard($("jcName"));
+      else $("jcName").focus();
       showToast(`Transferred ${regn} to Job Card — continue entering details.`);
     } else {
-      $("jcName").focus();
+      if (scroll) scrollToJobCard($("jcName"));
+      else $("jcName").focus();
       showToast(`Transferred ${phone} to Job Card — continue entering details.`);
     }
-  });
+  }
+
+  $("btnSideCreateNew").addEventListener("click", () => transferLookupToNewJobCard({ scroll: true }));
 
   let phoneDebounce = null;
   $("jcMobile").addEventListener("input", () => {
@@ -1079,11 +1105,11 @@
     }
   });
 
-  $("btnSideSearch").addEventListener("click", () => runPhoneLookup($("sidePhoneInput").value));
+  $("btnSideSearch").addEventListener("click", () => runPhoneLookup($("sidePhoneInput").value, { fromSide: true }));
   $("sidePhoneInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      runPhoneLookup($("sidePhoneInput").value);
+      runPhoneLookup($("sidePhoneInput").value, { fromSide: true });
     }
   });
 
@@ -1909,6 +1935,7 @@
     $("eodListDate").value = "";
     updateFuelNeedle();
     updateJcSaveStatusText(null);
+    if ($("sidePhoneInput")) $("sidePhoneInput").focus({ preventScroll: true });
     await Promise.all([refreshGsheetConfigUi(), refreshStatus(), loadTodayCards()]);
   }
 

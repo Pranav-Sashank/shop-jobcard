@@ -588,18 +588,24 @@ body {
   font-weight: 700;
 }
 
-/* Workspace Layout */
+/* Workspace Layout: Customer History first, Job Card below */
 .jobcard-workspace {
-  display: grid;
-  grid-template-columns: minmax(720px, 840px) minmax(320px, 1fr);
-  gap: 14px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: stretch;
+  max-width: 1080px;
+  margin: 0 auto;
 }
 
-@media (max-width: 1140px) {
-  .jobcard-workspace {
-    grid-template-columns: 1fr;
-  }
+.jobcard-main-col {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+}
+
+.side-panel .table-wrap {
+  max-height: 360px;
 }
 
 /* Model Job Card Sheet - Faithful to jobcard.pdf */
@@ -2008,6 +2014,8 @@ body {
   .jobcard-workspace,
   .jobcard-main-col {
     display: block !important;
+    width: 100% !important;
+    max-width: none !important;
     margin: 0 !important;
     padding: 0 !important;
   }
