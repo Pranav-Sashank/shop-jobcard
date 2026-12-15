@@ -370,6 +370,10 @@
         if (cfg.sheet_url) {
           $("gsheetOpenLink").href = cfg.sheet_url;
           $("gsheetOpenLink").classList.remove("hidden");
+          if ($("topGsheetLink")) {
+            $("topGsheetLink").href = cfg.sheet_url;
+            $("topGsheetLink").classList.remove("hidden");
+          }
         } else {
           $("gsheetOpenLink").classList.add("hidden");
         }
@@ -390,6 +394,9 @@
       }
       $("btnGsheetSetup").classList.toggle("btn-connected", Boolean(s.gsheet_connected));
       $("btnGsheetSetup").textContent = s.gsheet_connected ? "Google Sheet (Live)" : "Google Sheet";
+      if ($("topGsheetLink") && s.sheet_url) {
+        $("topGsheetLink").href = s.sheet_url;
+      }
       if (s.error) {
         $("statusSummary").textContent = `Sheet Error: ${s.error}`;
       } else {
