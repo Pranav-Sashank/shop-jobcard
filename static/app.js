@@ -778,13 +778,15 @@
       false
     );
     $("sidePhoneInput").value = "";
-    $("sideLookupStatus").textContent = "Waiting for phone number.";
+    $("sideLookupStatus").textContent = "Waiting for phone number or vehicle regn no.";
     $("vehicleOptionsBox").classList.add("hidden");
     $("vehicleOptionsList").innerHTML = "";
     $("visitsHistoryBox").classList.add("hidden");
-    $("visitsTableBody").innerHTML = '<tr><td colspan="8" class="empty-cell">Select a vehicle above to view visits.</td></tr>';
+    $("visitsTableBody").innerHTML = '<tr><td colspan="7" class="empty-cell">Select a vehicle above to view visits.</td></tr>';
     $("sideCreateNewBox").classList.add("hidden");
     state.lookupPhone = "";
+    state.lookupRegn = "";
+    state.lookupMode = "phone";
     state.lookupVisits = [];
     state.lookupVehicles = [];
     state.lookupEmail = "";
@@ -837,12 +839,14 @@
     $("visitsHistoryBox").classList.remove("hidden");
 
     if (matched.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="8" class="empty-cell">No visits found for this vehicle.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">No visits found for this vehicle.</td></tr>';
       return;
     }
 
     matched.forEach((v, idx) => {
       const tr = document.createElement("tr");
+      if (idx === 0) tr.classList.add("selected-visit-row");
+      tr.title = "Click row to fill Job Card";
       tr.innerHTML = `
         <td>${idx + 1}</td>
         <td>${escapeHtml(v.date_display || "")}</td>
@@ -851,38 +855,53 @@
         <td>${escapeHtml(v.j_no || "")}</td>
         <td>${v.kms !== null && v.kms !== undefined ? escapeHtml(String(v.kms)) : ""}</td>
         <td>${escapeHtml(v.tyres || "")}</td>
-        <td><button type="button" class="btn btn-xs">Select</button></td>
       `;
-      tr.querySelector("button").addEventListener("click", (ev) => {
-        ev.stopPropagation();
+      tr.addEventListener("click", () => {
+        tbody.querySelectorAll("tr").forEach((r) => r.classList.remove("selected-visit-row"));
+        tr.classList.add("selected-visit-row");
         applyVehicleSelection(v, savedEmail);
       });
-      tr.addEventListener("click", () => applyVehicleSelection(v, savedEmail));
       tbody.appendChild(tr);
     });
   }
 
   let activeLookupController = null;
-  let activeLookupPhone = "";
+  let activeLookupQuery = "";
   let activeLookupSeq = 0;
 
-  async function runPhoneLookup(rawPhone, { force = false } = {}) {
-    const norm = normalizePhone(rawPhone);
-    if (!norm || norm.length < 7) {
+  function parseLookupInput(rawInput) {
+    const raw = String(rawInput || "").trim();
+    const hasLetters = /[a-zA-Z]/.test(raw);
+    const digits = raw.replace(/\D/g, "");
+    const cleanReg = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!hasLetters && digits.length >= 7) {
+      const phone = digits.length >= 10 ? digits.slice(-10) : digits;
+      return { valid: true, mode: "phone", query: phone };
+    }
+    if (cleanReg.length >= 4 && (hasLetters || cleanReg.length <= 6)) {
+      return { valid: true, mode: "regn", query: cleanReg };
+    }
+    return { valid: false, mode: hasLetters ? "regn" : "phone", query: raw };
+  }
+
+  async function runPhoneLookup(rawInput, { force = false } = {}) {
+    const parsed = parseLookupInput(rawInput);
+    if (!parsed.valid) {
       if (activeLookupController) {
         activeLookupController.abort();
         activeLookupController = null;
-        activeLookupPhone = "";
+        activeLookupQuery = "";
       }
-      $("sideLookupStatus").textContent = "Enter at least 7 digits to search.";
+      $("sideLookupStatus").textContent = "Enter at least 7 digits (phone) or 4 characters (vehicle regn no.).";
       $("vehicleOptionsBox").classList.add("hidden");
       $("visitsHistoryBox").classList.add("hidden");
       $("sideCreateNewBox").classList.add("hidden");
-      $("visitsTableBody").innerHTML = '<tr><td colspan="8" class="empty-cell">Select a vehicle above to view visits.</td></tr>';
+      $("visitsTableBody").innerHTML = '<tr><td colspan="7" class="empty-cell">Select a vehicle above to view visits.</td></tr>';
       return;
     }
 
-    if (!force && activeLookupController && activeLookupPhone === norm) {
+    const query = parsed.query;
+    if (!force && activeLookupController && activeLookupQuery === query) {
       return;
     }
     if (activeLookupController) {
@@ -890,68 +909,80 @@
     }
     const controller = new AbortController();
     activeLookupController = controller;
-    activeLookupPhone = norm;
+    activeLookupQuery = query;
     const seq = ++activeLookupSeq;
 
-    $("sidePhoneInput").value = norm;
-    $("sideLookupStatus").textContent = `Searching for ${norm}...`;
+    $("sidePhoneInput").value = query;
+    $("sideLookupStatus").textContent = `Searching for ${query}...`;
     $("btnSideSearch").disabled = true;
     $("btnSideSearch").textContent = "Searching...";
     $("visitsHistoryBox").classList.add("hidden");
     $("sideCreateNewBox").classList.add("hidden");
 
     try {
-      const data = await apiJson(`/api/lookup/phone?q=${encodeURIComponent(norm)}`, {
+      const data = await apiJson(`/api/lookup/phone?q=${encodeURIComponent(query)}`, {
         signal: controller.signal,
       });
       if (seq !== activeLookupSeq) return;
       const visits = data.visits || [];
       const vehicles = data.vehicles || [];
       const savedEmail = data.email || "";
+      const mode = data.mode || parsed.mode;
 
-      state.lookupPhone = norm;
+      state.lookupMode = mode;
+      state.lookupPhone = mode === "phone" ? (data.phone || query) : (data.phone || "");
+      state.lookupRegn = mode === "regn" ? (data.regn_no || query) : "";
       state.lookupVisits = visits;
       state.lookupVehicles = vehicles;
       state.lookupEmail = savedEmail;
 
       const vList = $("vehicleOptionsList");
       vList.innerHTML = "";
-      $("visitsTableBody").innerHTML = '<tr><td colspan="8" class="empty-cell">Select a vehicle above to view visits.</td></tr>';
+      $("visitsTableBody").innerHTML = '<tr><td colspan="7" class="empty-cell">Select a vehicle above to view visits.</td></tr>';
 
       if (visits.length === 0) {
-        $("sideLookupStatus").textContent = `New customer number (${norm}) — no previous visits found.`;
+        const label = mode === "regn" ? `vehicle ${query}` : `customer number ${query}`;
+        $("sideLookupStatus").textContent = `New ${label} — no previous visits found.`;
         $("vehicleOptionsBox").classList.add("hidden");
         $("visitsHistoryBox").classList.add("hidden");
-        $("sideCreateNewPrompt").innerHTML = `No customer history found for <strong>${escapeHtml(norm)}</strong>.`;
+        $("sideCreateNewPrompt").innerHTML = `No history found for <strong>${escapeHtml(query)}</strong>.`;
         $("sideCreateNewBox").classList.remove("hidden");
         return;
       }
 
-      $("sideLookupStatus").textContent = `Found ${vehicles.length} vehicle(s) (${visits.length} visit(s)) for ${norm}. Select a vehicle below to view its visit history.`;
+      $("sideLookupStatus").textContent = `Found ${vehicles.length} vehicle(s) (${visits.length} visit(s)) for ${query}. Click any vehicle or visit row to fill.`;
 
       if (vehicles.length > 0) {
         $("vehicleOptionsBox").classList.remove("hidden");
-        vehicles.forEach((veh) => {
+        vehicles.forEach((veh, vIdx) => {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "vehicle-option-btn";
           btn.innerHTML = `
             <span><strong>${escapeHtml(veh.vehicle_full || "VEHICLE")}</strong> | ${escapeHtml(veh.regn_no || "NO REGN")}<br />
-            <span class="muted">${escapeHtml(veh.name || "")} | ${escapeHtml(veh.area || "")}</span></span>
+            <span class="muted">${escapeHtml(veh.name || "")}${veh.mobile ? " | " + escapeHtml(veh.mobile) : ""}${veh.area ? " | " + escapeHtml(veh.area) : ""}</span></span>
             <span>${veh.visit_count} visit(s) &rarr;</span>
           `;
           btn.addEventListener("click", () => {
             vList.querySelectorAll(".vehicle-option-btn").forEach((b) => b.classList.remove("active"));
             btn.classList.add("active");
+            applyVehicleSelection(veh, savedEmail);
             renderVisitsForVehicle(veh, visits, savedEmail);
           });
           vList.appendChild(btn);
+
+          // Automatically show visits when there is only 1 matching vehicle
+          if (vehicles.length === 1 && vIdx === 0) {
+            btn.classList.add("active");
+            renderVisitsForVehicle(veh, visits, savedEmail);
+          }
         });
       } else {
         $("vehicleOptionsBox").classList.add("hidden");
       }
 
-      $("sideCreateNewPrompt").innerHTML = `New car / vehicle for <strong>${escapeHtml(norm)}</strong>?`;
+      const newPromptTarget = mode === "regn" && state.lookupPhone ? state.lookupPhone : query;
+      $("sideCreateNewPrompt").innerHTML = `New car / vehicle for <strong>${escapeHtml(newPromptTarget)}</strong>?`;
       $("sideCreateNewBox").classList.remove("hidden");
     } catch (err) {
       if (err && err.name === "AbortError") return;
@@ -959,7 +990,7 @@
     } finally {
       if (seq === activeLookupSeq) {
         activeLookupController = null;
-        activeLookupPhone = "";
+        activeLookupQuery = "";
         $("btnSideSearch").disabled = false;
         $("btnSideSearch").textContent = "Search";
       }
@@ -967,21 +998,23 @@
   }
 
   $("btnSideCreateNew").addEventListener("click", () => {
-    const phone = state.lookupPhone || normalizePhone($("sidePhoneInput").value);
-    if (!phone) {
-      showToast("Enter a phone number first.", true);
+    const parsed = parseLookupInput($("sidePhoneInput").value);
+    const phone = state.lookupPhone || (parsed.mode === "phone" ? parsed.query : "");
+    const regn = state.lookupRegn || (parsed.mode === "regn" ? parsed.query : "");
+    if (!phone && !regn) {
+      showToast("Enter a phone number or vehicle registration number first.", true);
       $("sidePhoneInput").focus();
       return;
     }
     state.lastVisitRef = null;
     $("jcLastKmsHint").textContent = "";
-    $("jcMobile").value = phone;
+    if (phone) $("jcMobile").value = phone;
     $("jcDate").value = todayIso();
     if (!state.timeInManuallyEdited) {
       $("jcTimeIn").value = nowTime12h();
     }
     $("jcVehicleMakeModel").value = "";
-    $("jcRegnNo").value = "";
+    $("jcRegnNo").value = regn || "";
     $("jcOdometer").value = "";
     $("jcAvgKms").value = "";
     $("jcTyres").value = "";
@@ -992,7 +1025,10 @@
       if (existingCustomer.area) $("jcAddress").value = existingCustomer.area;
       if (state.lookupEmail) $("jcEmail").value = state.lookupEmail;
       $("jcVehicleMakeModel").focus();
-      showToast(`Loaded customer for ${phone} — enter new vehicle details.`);
+      showToast(`Loaded customer for ${phone || regn} — enter new vehicle details.`);
+    } else if (regn) {
+      $("jcName").focus();
+      showToast(`Transferred ${regn} to Job Card — continue entering details.`);
     } else {
       $("jcName").focus();
       showToast(`Transferred ${phone} to Job Card — continue entering details.`);
@@ -1015,6 +1051,22 @@
     if (e.key === "Enter") {
       e.preventDefault();
       runPhoneLookup($("jcMobile").value);
+    }
+  });
+
+  let regnDebounce = null;
+  $("jcRegnNo").addEventListener("input", () => {
+    const cleanReg = $("jcRegnNo").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    clearTimeout(regnDebounce);
+    if (cleanReg.length >= 6) {
+      regnDebounce = setTimeout(() => runPhoneLookup(cleanReg), 350);
+    }
+  });
+
+  $("jcRegnNo").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      runPhoneLookup($("jcRegnNo").value);
     }
   });
 

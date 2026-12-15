@@ -440,25 +440,25 @@
       <aside class="side-panel no-print">
         <div class="panel-header">
           <h2>Customer Visit History</h2>
-          <p class="muted">Enter phone number in CONTACT No. or search below.</p>
+          <p class="muted">Search by Phone No. or Vehicle Regn No. Click any vehicle or visit row to select.</p>
         </div>
 
         <div class="search-row">
-          <input id="sidePhoneInput" type="text" inputmode="numeric" placeholder="Phone number (e.g. 9000463344)" />
+          <input id="sidePhoneInput" type="text" placeholder="Phone No. or Regn No. (e.g. AP39BG9050)" autocomplete="off" />
           <button id="btnSideSearch" class="btn btn-primary" type="button">Search</button>
         </div>
 
-        <div id="sideLookupStatus" class="side-status muted">Waiting for phone number.</div>
+        <div id="sideLookupStatus" class="side-status muted">Waiting for phone number or vehicle regn no.</div>
 
         <div id="vehicleOptionsBox" class="vehicle-options hidden">
-          <div class="sub-label">1. Select Vehicle</div>
+          <div class="sub-label">1. Select Vehicle (click to auto-fill &amp; view visits)</div>
           <div id="vehicleOptionsList" class="vehicle-list"></div>
         </div>
 
         <div id="visitsHistoryBox" class="hidden">
-          <div id="visitsHistoryTitle" class="sub-label">2. Visit History for Selected Vehicle</div>
+          <div id="visitsHistoryTitle" class="sub-label">2. Visit History (click any row to fill)</div>
           <div class="table-wrap">
-            <table class="data-table">
+            <table class="data-table visits-table">
               <thead>
                 <tr>
                   <th>#</th>
@@ -468,11 +468,10 @@
                   <th>J.No</th>
                   <th>KMS</th>
                   <th>Tyres</th>
-                  <th></th>
                 </tr>
               </thead>
               <tbody id="visitsTableBody">
-                <tr><td colspan="8" class="empty-cell">Select a vehicle above to view visits.</td></tr>
+                <tr><td colspan="7" class="empty-cell">Select a vehicle above to view visits.</td></tr>
               </tbody>
             </table>
           </div>
@@ -700,6 +699,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=20261215_02"></script>
+  <script src="/static/app.js?v=20261215_03"></script>
 </body>
 </html>

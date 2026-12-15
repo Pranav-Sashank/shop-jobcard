@@ -231,6 +231,7 @@ class ExcelCache:
     mtime: float = 0.0
     visits: list[VisitRecord] = field(default_factory=list)
     by_phone: dict[str, list[VisitRecord]] = field(default_factory=dict)
+    by_regn: dict[str, list[VisitRecord]] = field(default_factory=dict)
     by_j_no: dict[str, list[VisitRecord]] = field(default_factory=dict)
     by_date: dict[str, list[VisitRecord]] = field(default_factory=dict)
     extra_by_phone: dict[str, list[VisitRecord]] = field(default_factory=dict)
@@ -354,6 +355,7 @@ class BaseSheetService:
         for k, recs in cache.extra_by_phone.items():
             if len(k) >= 7:
                 by_phone[k] = list(recs)
+        by_regn: dict[str, list[VisitRecord]] = {}
         by_j_no: dict[str, list[VisitRecord]] = {}
         by_date: dict[str, list[VisitRecord]] = {}
         last_filled_row = 2
@@ -367,6 +369,9 @@ class BaseSheetService:
                 companies.add(rec.company)
             if len(rec.mobile) >= 7:
                 by_phone.setdefault(rec.mobile, []).append(rec)
+            reg_key = re.sub(r"[^A-Z0-9]", "", rec.regn_no.upper())
+            if reg_key:
+                by_regn.setdefault(reg_key, []).append(rec)
             if rec.j_no:
                 by_j_no.setdefault(rec.j_no, []).append(rec)
                 if re.fullmatch(r"(?:[0-9]+-)?[0-9]+", rec.j_no):
@@ -386,8 +391,11 @@ class BaseSheetService:
 
         for records in by_phone.values():
             records.sort(key=lambda v: (v.date_iso, v.row_num), reverse=True)
+        for records in by_regn.values():
+            records.sort(key=lambda v: (v.date_iso, v.row_num), reverse=True)
 
         cache.by_phone = by_phone
+        cache.by_regn = by_regn
         cache.by_j_no = by_j_no
         cache.by_date = by_date
         if exact_last_row:
@@ -412,13 +420,8 @@ class BaseSheetService:
             suggested_next_j_no=f"{prefix}{sep}{next_number}",
         )
 
-    def lookup_phone(self, phone: str) -> dict[str, Any]:
-        cache = self._ensure_loaded()
-        norm = normalize_phone(phone)
-        if not norm:
-            return {"phone": "", "visits": [], "vehicles": []}
-
-        visits = cache.by_phone.get(norm, [])
+    @staticmethod
+    def _summarize_vehicles(visits: list[VisitRecord]) -> list[dict[str, Any]]:
         vehicles_map: dict[tuple[str, str], dict[str, Any]] = {}
         for v in visits:
             key = (v.regn_no, v.vehicle_full)
@@ -438,11 +441,66 @@ class BaseSheetService:
                     "visit_count": 0,
                 }
             vehicles_map[key]["visit_count"] += 1
+        return list(vehicles_map.values())
 
+    def lookup_phone(self, phone: str) -> dict[str, Any]:
+        cache = self._ensure_loaded()
+        norm = normalize_phone(phone)
+        if not norm:
+            return {"phone": "", "visits": [], "vehicles": []}
+
+        visits = cache.by_phone.get(norm, [])
         return {
             "phone": norm,
             "visits": [v.to_dict() for v in visits],
-            "vehicles": list(vehicles_map.values()),
+            "vehicles": self._summarize_vehicles(visits),
+        }
+
+    def lookup_query(self, query: str) -> dict[str, Any]:
+        """Lookup visits by phone number OR vehicle registration number."""
+        cache = self._ensure_loaded()
+        raw = _clean_str(query)
+        if not raw:
+            return {"query": "", "mode": "phone", "phone": "", "regn_no": "", "visits": [], "vehicles": []}
+
+        has_letters = any(c.isalpha() for c in raw)
+        digits = re.sub(r"\D", "", raw)
+        clean_reg = re.sub(r"[^A-Z0-9]", "", raw.upper())
+
+        if not has_letters and len(digits) >= 7:
+            norm = normalize_phone(digits)
+            visits = cache.by_phone.get(norm, [])
+            return {
+                "query": norm,
+                "mode": "phone",
+                "phone": norm,
+                "regn_no": "",
+                "visits": [v.to_dict() for v in visits],
+                "vehicles": self._summarize_vehicles(visits),
+            }
+
+        # Vehicle registration number lookup (exact first, then suffix/substring for >=4 chars)
+        visits: list[VisitRecord] = list(cache.by_regn.get(clean_reg, []))
+        if not visits and len(clean_reg) >= 4:
+            suffix_hits: list[VisitRecord] = []
+            partial_hits: list[VisitRecord] = []
+            for reg_key, recs in cache.by_regn.items():
+                if reg_key.endswith(clean_reg):
+                    suffix_hits.extend(recs)
+                elif clean_reg in reg_key:
+                    partial_hits.extend(recs)
+            visits = suffix_hits or partial_hits
+            visits.sort(key=lambda v: (v.date_iso, v.row_num), reverse=True)
+            visits = visits[:100]
+
+        found_phone = next((v.mobile for v in visits if v.mobile), "")
+        return {
+            "query": clean_reg,
+            "mode": "regn",
+            "phone": found_phone,
+            "regn_no": clean_reg,
+            "visits": [v.to_dict() for v in visits],
+            "vehicles": self._summarize_vehicles(visits),
         }
 
     def lookup_j_no(self, j_no: str) -> dict[str, Any] | None:

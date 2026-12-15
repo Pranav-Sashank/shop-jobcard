@@ -1343,6 +1343,19 @@ body {
   background: #fafaf9;
 }
 
+.visits-table tbody tr {
+  cursor: pointer;
+}
+
+.visits-table tbody tr:hover {
+  background: #f2f1ed;
+}
+
+.visits-table tbody tr.selected-visit-row {
+  background: var(--maroon-soft);
+  font-weight: 600;
+}
+
 .empty-cell {
   text-align: center !important;
   color: var(--muted);

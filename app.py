@@ -409,12 +409,12 @@ def _find_last_visit(
 
 @app.get("/api/lookup/phone")
 def lookup_phone(q: str = Query(..., min_length=1)) -> dict[str, Any]:
-    norm = normalize_phone(q)
-    if not norm:
-        return {"phone": "", "email": "", "visits": [], "vehicles": []}
+    cleaned = q.strip()
+    if not cleaned:
+        return {"query": "", "mode": "phone", "phone": "", "regn_no": "", "email": "", "visits": [], "vehicles": []}
 
     try:
-        result = get_data_source().lookup_phone(norm)
+        result = get_data_source().lookup_query(cleaned)
     except FileNotFoundError as exc:
         raise HTTPException(
             status_code=503,
@@ -426,8 +426,9 @@ def lookup_phone(q: str = Query(..., min_length=1)) -> dict[str, Any]:
             detail=f"Could not read customer sheet: {exc}",
         ) from exc
 
-    saved_email = db.get_customer_email(norm)
-    local_cards = db.get_jobcards_by_mobile(norm)
+    phone_key = result.get("phone") or normalize_phone(cleaned)
+    saved_email = db.get_customer_email(phone_key) if phone_key else ""
+    local_cards = db.get_jobcards_by_mobile(phone_key) if phone_key else []
     if not saved_email:
         for card in local_cards:
             if card.get("email"):
