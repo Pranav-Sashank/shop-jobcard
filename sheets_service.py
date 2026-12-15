@@ -669,13 +669,30 @@ class GoogleSheetService(BaseSheetService):
 
         self._save_disk_cache_async()
 
+    @staticmethod
+    def _format_http_date_for_gsheet(val: Any) -> str:
+        """Format YYYY-MM-DD as dd-Mon-YYYY so Google Sheets parses calendar dates without timezone shifts."""
+        s = _clean_str(val)
+        if not s:
+            return ""
+        m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", s)
+        if m:
+            yr, mo, dy = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            if 1 <= mo <= 12:
+                return f"{dy:02d}-{MONTH_NAMES[mo].title()}-{yr:04d}"
+        return s
+
     def _send_upsert_http(self, enriched: dict[str, Any]) -> dict[str, Any]:
         if not self.webapp_url:
             raise RuntimeError("Google Sheet Web App URL is not configured.")
+        http_payload = dict(enriched)
+        for date_key in ("date_iso", "vehicle_purchase_date", "current_fitment_date", "new_fitment_date"):
+            if http_payload.get(date_key):
+                http_payload[date_key] = self._format_http_date_for_gsheet(http_payload[date_key])
         req_body = {
             "action": "upsert",
             "token": self.token,
-            "payload": enriched,
+            "payload": http_payload,
         }
         with httpx.Client(follow_redirects=True, timeout=60.0) as client:
             resp = client.post(self.webapp_url, json=req_body)
@@ -864,6 +881,9 @@ class GoogleSheetService(BaseSheetService):
                 else:
                     target_row = max(3, cache.last_filled_row + 1)
                     action = "appended"
+
+            if action == "updated_existing":
+                enriched["excel_row"] = target_row
 
             self._apply_local_upsert(enriched, {"row_num": target_row, "j_no": j_no})
             self._outbox_db.enqueue_outbox("upsert", {"enriched": enriched, "expected_row": target_row})

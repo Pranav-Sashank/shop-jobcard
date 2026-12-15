@@ -111,7 +111,15 @@ def _format_sheet_date(val: Any) -> str:
         return val.date().isoformat()
     if isinstance(val, dt.date):
         return val.isoformat()
-    return _clean_str(val)
+    text = _clean_str(val)
+    if not text:
+        return ""
+    parsed = _parse_date_or_str(text)
+    if isinstance(parsed, dt.datetime):
+        return parsed.date().isoformat()
+    if isinstance(parsed, dt.date):
+        return parsed.isoformat()
+    return text
 
 
 DATE_EXCEL_FORMAT = "dd-mmm-yyyy"

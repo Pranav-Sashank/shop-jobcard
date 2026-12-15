@@ -168,6 +168,19 @@ function doPost(e) {
   }
 }
 
+function normalizeIsoDateForMatch(str, tz) {
+  const s = String(str || "").trim();
+  if (!s) return Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const m = s.match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/);
+  if (m) {
+    const months = { jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06", jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12" };
+    const mo = months[m[2].toLowerCase()];
+    if (mo) return m[3] + "-" + mo + "-" + ("0" + Number(m[1])).slice(-2);
+  }
+  return s;
+}
+
 function handleUpsert(ss, tz, p) {
   const ws = ss.getSheetByName(PRIMARY_SHEET);
   if (!ws) throw new Error("Sheet1 not found");
@@ -175,7 +188,7 @@ function handleUpsert(ss, tz, p) {
   const jNo = String(p.j_no || "").trim();
   if (!jNo) throw new Error("Job Card No. (J.NO) is required");
 
-  const dateIso = String(p.date_iso || "").trim() || Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
+  const dateIso = normalizeIsoDateForMatch(p.date_iso, tz);
   const regnNo = String(p.regn_no || "").trim().toUpperCase();
   const lastRow = Math.max(ws.getLastRow(), 2);
 
