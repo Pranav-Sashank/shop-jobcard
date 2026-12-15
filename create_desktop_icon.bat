@@ -8,9 +8,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$desktop = [Environment]::GetFolderPath('Desktop'); " ^
   "$lnkPath = Join-Path $desktop 'Lakshmi Sahasra Job Card.lnk'; " ^
   "$sc = $ws.CreateShortcut($lnkPath); " ^
-  "$sc.TargetPath = Join-Path '%APP_DIR%' 'start_app.bat'; " ^
+  "$sc.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'; " ^
+  "$sc.Arguments = '\"' + (Join-Path '%APP_DIR%' 'open_app.vbs') + '\"'; " ^
   "$sc.WorkingDirectory = '%APP_DIR%'; " ^
-  "$sc.WindowStyle = 7; " ^
+  "$sc.WindowStyle = 1; " ^
   "$sc.Description = 'Lakshmi Sahasra Tyre Zone - Job Card'; " ^
   "$sc.IconLocation = '%SystemRoot%\System32\shell32.dll,21'; " ^
   "$sc.Save(); " ^
