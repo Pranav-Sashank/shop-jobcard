@@ -84,6 +84,29 @@ function doGet(e) {
     if (!s1) {
       return jsonOut({ ok: false, error: "Sheet1 not found in this Google Sheet" });
     }
+    if (params.action === "tail") {
+      const tailCount = Math.max(10, Math.min(300, Number(params.rows || 60)));
+      const lastRow = s1.getLastRow();
+      const startRow = Math.max(2, lastRow - tailCount + 1);
+      const count = lastRow >= startRow ? lastRow - startRow + 1 : 0;
+      const tailRows = count > 0 ? s1.getRange(startRow, 1, count, Math.max(20, s1.getLastColumn())).getValues().map(function (row) {
+        return row.map(function (cell) { return serializeCell(cell, tz); });
+      }) : [];
+      for (var i = 0; i < tailRows.length; i++) {
+        if (tailRows[i].length > 17) {
+          tailRows[i][17] = serializeJnoCell(tailRows[i][17], tz);
+        }
+      }
+      return jsonOut({
+        ok: true,
+        mode: "tail",
+        sheet_name: ss.getName(),
+        sheet_url: ss.getUrl(),
+        last_row: lastRow,
+        start_row: startRow,
+        tail: tailRows
+      });
+    }
     const s2 = ss.getSheetByName(MATCHED_SHEET);
     return jsonOut({
       ok: true,
@@ -214,9 +237,16 @@ function handleUpsert(ss, tz, p) {
     }
   });
 
-  ws.getRange(targetRow, 13).setFormula(
-    '=IF(AND(ISNUMBER(L' + targetRow + '),ISNUMBER(K' + targetRow + ')),L' + targetRow + '-K' + targetRow + ',"")'
-  );
+  const explicitKmsCovered = parseNumOrText(p.kms_covered);
+  if (explicitKmsCovered !== "" && parseNumOrText(p.odometer_at_fitment) === "") {
+    ws.getRange(targetRow, 13).setValue(explicitKmsCovered);
+  } else if (explicitKmsCovered !== "" && parseNumOrText(p.kms) !== "" && parseNumOrText(p.odometer_at_fitment) !== "" && Number(explicitKmsCovered) !== (Number(parseNumOrText(p.kms)) - Number(parseNumOrText(p.odometer_at_fitment)))) {
+    ws.getRange(targetRow, 13).setValue(explicitKmsCovered);
+  } else {
+    ws.getRange(targetRow, 13).setFormula(
+      '=IF(AND(ISNUMBER(L' + targetRow + '),ISNUMBER(K' + targetRow + ')),L' + targetRow + '-K' + targetRow + ',"")'
+    );
+  }
 
   return {
     ok: true,

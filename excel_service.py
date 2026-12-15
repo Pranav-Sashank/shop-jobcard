@@ -462,6 +462,12 @@ class BaseSheetService:
         cache = self._ensure_loaded()
         return [v.to_dict() for v in cache.by_date.get(key, [])]
 
+    def lookup_recent(self, limit: int = 100) -> list[dict[str, Any]]:
+        cache = self._ensure_loaded()
+        primary_rows = [v for v in cache.visits if v.sheet == PRIMARY]
+        primary_rows.sort(key=lambda v: (v.date_iso or "", v.row_num), reverse=True)
+        return [v.to_dict() for v in primary_rows[:limit]]
+
     def _get_known_companies(self) -> list[str]:
         if self._cache is not None:
             return self._cache.known_companies
@@ -621,7 +627,19 @@ class ExcelService(BaseSheetService):
                     for col in range(1, 21):
                         ws.cell(target_row, col)._style = copy(ws.cell(target_row-1, col)._style)
                     ws.cell(target_row, 1).value = target_row - 2
-                ws.cell(target_row, 13).value = f'=IF(AND(ISNUMBER(L{target_row}),ISNUMBER(K{target_row})),L{target_row}-K{target_row},"")'
+                kms_cov_val = _parse_num_or_str(payload.get("kms_covered"))
+                if kms_cov_val != "" and (
+                    odo_fit_val == ""
+                    or (
+                        isinstance(kms_val, (int, float))
+                        and isinstance(odo_fit_val, (int, float))
+                        and isinstance(kms_cov_val, (int, float))
+                        and kms_cov_val != (kms_val - odo_fit_val)
+                    )
+                ):
+                    ws.cell(target_row, 13).value = kms_cov_val
+                else:
+                    ws.cell(target_row, 13).value = f'=IF(AND(ISNUMBER(L{target_row}),ISNUMBER(K{target_row})),L{target_row}-K{target_row},"")'
                 write(ws, target_row, {
                     2: date,
                     3: name,

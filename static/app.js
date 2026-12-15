@@ -27,6 +27,7 @@
     lookupEmail: "",
     eodLastVisitRef: null,
     eodComputedAvgKms: "",
+    eodKmsCoveredManuallyEdited: false,
     eodLoadedCard: null,
     eodSelectedCardId: null,
     eodSelectedExcelKey: null,
@@ -346,8 +347,8 @@
       p.classList.toggle("active", p.id === `tab-${tabName}`);
     });
     if (tabName === "eod") {
-      refreshStatus(true);
-      loadTodayCards();
+      refreshStatus(false);
+      loadTodayCards(false);
     } else if (tabName === "history") {
       loadHistoryCards();
     }
@@ -517,15 +518,18 @@
   });
 
   function updateKmsCoveredPreview() {
+    if (state.eodKmsCoveredManuallyEdited) return;
     const cur = parseFloat($("eodOdometer").value);
     const fit = parseFloat($("eodOdoAtFitment").value);
     if (Number.isFinite(cur) && Number.isFinite(fit)) {
       const diff = cur - fit;
       $("eodKmsCovered").value = String(Number.isInteger(diff) ? diff : diff);
-    } else {
-      $("eodKmsCovered").value = "";
     }
   }
+
+  $("eodKmsCovered").addEventListener("input", () => {
+    state.eodKmsCoveredManuallyEdited = $("eodKmsCovered").value.trim() !== "";
+  });
 
   $("eodOdometer").addEventListener("input", () => {
     const avg = computeAvgKms($("eodOdometer").value, $("eodDate").value, state.eodLastVisitRef);
@@ -1348,6 +1352,7 @@
     renderSelectedSummary(card);
 
     state.eodComputedAvgKms = card.avg_kms_day || "";
+    state.eodKmsCoveredManuallyEdited = false;
     $("eodJno").value = card.j_no || "2-";
     $("eodDate").value = card.date_iso || todayIso();
     $("eodMobile").value = card.mobile || "";
@@ -1356,7 +1361,7 @@
     $("eodCompany").value = (card.company || "").toUpperCase();
     $("eodVehicle").value = (card.vehicle || (!card.company ? card.vehicle_make_model || "" : "")).toUpperCase();
     $("eodRegnNo").value = (card.regn_no || "").toUpperCase();
-    $("eodOdometer").value = card.odometer_reading || "";
+    $("eodOdometer").value = card.odometer_reading ?? "";
     $("eodTyres").value = card.tyres || "";
     $("eodVehPurchaseDate").value = card.vehicle_purchase_date || "";
     $("eodCurTyreSize").value = (card.current_tyre_size || "").toUpperCase();
@@ -1364,15 +1369,16 @@
     $("eodCurFitDate").value = card.current_fitment_date || "";
     $("eodOdoAtFitment").value = card.odometer_at_fitment ?? "";
     $("eodKmsCovered").value = card.kms_covered ?? "";
-    if (!$("eodKmsCovered").value) {
+    if ($("eodKmsCovered").value === "") {
       updateKmsCoveredPreview();
     }
     $("eodNewFitDate").value = card.new_fitment_date || "";
     $("eodNewTyreSize").value = (card.new_tyre_size || "").toUpperCase();
     $("eodNewBrand").value = (card.new_brand_fitted || "").toUpperCase();
 
-    if (lastVisit && lastVisit.kms != null) {
-      $("eodLastKmsHint").textContent = `(Prev: ${lastVisit.kms})`;
+    if (lastVisit && lastVisit.kms != null && lastVisit.kms !== "") {
+      const prevDate = lastVisit.date_display || (lastVisit.date_iso ? formatSheetDate(lastVisit.date_iso) : "");
+      $("eodLastKmsHint").textContent = `(Prev ODO: ${lastVisit.kms}${prevDate ? " on " + prevDate : ""})`;
     } else {
       $("eodLastKmsHint").textContent = "";
     }
@@ -1393,7 +1399,21 @@
       try {
         const pRes = await apiJson(`/api/lookup/phone?q=${encodeURIComponent(card.mobile)}`);
         const visits = pRes.visits || [];
-        lastVisit = visits.find((v) => String(v.j_no || "") !== String(card.j_no || "")) || null;
+        const cardReg = String(card.regn_no || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+        const cardJno = String(card.j_no || "").trim();
+        const cardDate = String(card.date_iso || "").trim();
+        lastVisit = visits.find((v) => {
+          if (v.kms === null || v.kms === undefined || v.kms === "") return false;
+          const vReg = String(v.regn_no || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+          if (cardReg && vReg !== cardReg) return false;
+          if (card.excel_row && v.sheet === "Sheet1" && Number(v.row_num) === Number(card.excel_row)) return false;
+          const vJno = String(v.j_no || "").trim();
+          if (cardJno && vJno === cardJno) return false;
+          const vDate = String(v.date_iso || "").trim();
+          if (cardDate && vDate && vDate > cardDate) return false;
+          if (cardDate && vDate === cardDate && !cardJno) return false;
+          return true;
+        }) || null;
       } catch (_) {}
     }
     populateEodForm(card, lastVisit);
@@ -1550,8 +1570,18 @@
       banner.classList.remove("hidden");
       state.eodLoadedCard = res.jobcard;
       state.eodSelectedCardId = res.jobcard.id;
+      if (state.eodFilter === "OPEN") {
+        state.eodFilter = "ALL";
+        document.querySelectorAll(".eod-filter-btn").forEach((b) => {
+          b.classList.toggle("active", b.dataset.eodFilter === "ALL");
+        });
+      }
+      if ($("eodListDate").value && res.jobcard.date_iso && $("eodListDate").value !== res.jobcard.date_iso) {
+        $("eodListDate").value = "";
+        updateEodDateButtons();
+      }
       renderSelectedSummary(res.jobcard);
-      await Promise.all([refreshStatus(), loadTodayCards()]);
+      await Promise.all([refreshStatus(false), loadTodayCards(false)]);
       eodSucceeded = true;
     } catch (err) {
       finishActionProgress(false);
@@ -1676,9 +1706,16 @@
     });
   }
 
+  function updateEodDateButtons() {
+    const val = $("eodListDate").value;
+    $("btnEodAllDates").classList.toggle("active", !val);
+    $("btnEodToday").classList.toggle("active", val === todayIso());
+  }
+
   async function loadTodayCards(forceRefresh = false) {
     const tbody = $("eodDailyTableBody");
-    const dateIso = $("eodListDate").value || todayIso();
+    const dateIso = $("eodListDate").value || "";
+    updateEodDateButtons();
     try {
       const refreshParam = forceRefresh ? "&refresh=true" : "";
       const res = await apiJson(`/api/jobcards?status=ALL&date_iso=${encodeURIComponent(dateIso)}&include_excel=true${refreshParam}&limit=1000`);
@@ -1699,6 +1736,10 @@
   });
 
   $("eodListDate").addEventListener("change", () => loadTodayCards(false));
+  $("btnEodAllDates").addEventListener("click", () => {
+    $("eodListDate").value = "";
+    loadTodayCards(false);
+  });
   $("btnEodToday").addEventListener("click", () => {
     $("eodListDate").value = todayIso();
     loadTodayCards(false);
@@ -1799,7 +1840,7 @@
     $("jcTimeIn").value = nowTime12h();
     $("eodJno").value = "2-";
     $("eodDate").value = todayIso();
-    $("eodListDate").value = todayIso();
+    $("eodListDate").value = "";
     updateFuelNeedle();
     updateJcSaveStatusText(null);
     await Promise.all([refreshGsheetConfigUi(), refreshStatus(), loadTodayCards()]);

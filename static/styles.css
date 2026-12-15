@@ -1944,7 +1944,8 @@ body {
   color: #fff;
 }
 
-.filter-btn.active {
+.filter-btn.active,
+.btn.active {
   background: #18181b;
   color: #fff;
   border-color: #18181b;

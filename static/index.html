@@ -494,13 +494,14 @@
         <div class="eod-daily-header">
           <div>
             <h2>Daily Job Cards &amp; Listings <span id="eodDailyCount" class="badge">0</span></h2>
-            <p class="muted">Shows all saved job cards and Excel listings for the selected date. Click any row to update Job ID, Odometer, and No. of Tyres.</p>
+            <p class="muted">Shows all pending and completed job cards. Filter by date or status, or click any row to update.</p>
           </div>
           <div class="eod-daily-controls">
             <label class="toolbar-field">
               <span>Date:</span>
               <input id="eodListDate" type="date" class="input-date-sm" />
             </label>
+            <button id="btnEodAllDates" class="btn btn-xs active" type="button">All Dates</button>
             <button id="btnEodToday" class="btn btn-xs" type="button">Today</button>
             <div class="eod-filter-pills">
               <button type="button" class="btn btn-xs eod-filter-btn active" data-eod-filter="ALL">All</button>
@@ -624,8 +625,8 @@
                   <input id="eodOdoAtFitment" type="text" inputmode="numeric" placeholder="e.g. 0" />
                 </div>
                 <div class="field col-span-2">
-                  <label for="eodKmsCovered">Kms Covered (Auto)</label>
-                  <input id="eodKmsCovered" type="text" readonly placeholder="Current Odometer - Odo at Fitment" />
+                  <label for="eodKmsCovered">Kms Covered</label>
+                  <input id="eodKmsCovered" type="text" inputmode="numeric" placeholder="Enter manually or auto: Current Odo - Odo at Fitment" autocomplete="off" />
                 </div>
               </div>
             </div>
@@ -699,6 +700,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=20261215_01"></script>
+  <script src="/static/app.js?v=20261215_02"></script>
 </body>
 </html>

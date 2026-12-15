@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -291,9 +292,13 @@ def get_status(refresh: bool = False) -> dict[str, Any]:
 
 @app.get("/api/next-jno")
 def get_next_j_no() -> dict[str, Any]:
-    """Fetch the latest next Job ID directly from the live sheet."""
+    """Fetch the latest next Job ID directly from the live sheet (fast path)."""
+    gs_mode = is_gsheet_mode()
     try:
-        sheet_status, gs_mode = _fetch_live_sheet_status(force=True)
+        if gs_mode:
+            sheet_status = gsheet.get_fast_next_j_no()
+        else:
+            sheet_status = get_data_source().get_status(force=True)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Could not fetch latest sheet data: {exc}") from exc
 
@@ -362,16 +367,43 @@ def _excel_visit_to_jobcard(xl: dict[str, Any], fallback_jno: str = "") -> dict[
     }
 
 
-def _find_last_visit(mobile: str, exclude_j_no: str = "") -> dict[str, Any] | None:
+def _norm_reg(val: Any) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(val or "").upper())
+
+
+def _find_last_visit(
+    mobile: str,
+    exclude_j_no: str = "",
+    regn_no: str = "",
+    current_date_iso: str = "",
+    exclude_excel_row: int | None = None,
+) -> dict[str, Any] | None:
     if not mobile:
         return None
     try:
         phone_res = get_data_source().lookup_phone(mobile)
     except Exception:
         return None
+    clean_reg = _norm_reg(regn_no)
+    ex_jno = str(exclude_j_no or "").strip()
+    cur_date = str(current_date_iso or "").strip()
     for v in phone_res.get("visits", []):
-        if not exclude_j_no or str(v.get("j_no")) != exclude_j_no:
-            return v
+        if v.get("kms") is None or v.get("kms") == "":
+            continue
+        if clean_reg and _norm_reg(v.get("regn_no")) != clean_reg:
+            continue
+        if exclude_excel_row and v.get("sheet") == "Sheet1" and v.get("row_num") == exclude_excel_row:
+            continue
+        vj = str(v.get("j_no") or "").strip()
+        if ex_jno and vj == ex_jno:
+            continue
+        vdate = str(v.get("date_iso") or "").strip()
+        if cur_date and vdate and vdate > cur_date:
+            continue
+        if cur_date and vdate == cur_date and not ex_jno:
+            # Skip same-day entry when current card has no J.No yet to avoid showing itself
+            continue
+        return v
     return None
 
 
@@ -421,7 +453,13 @@ def lookup_jobcard(j_no: str = Query(..., min_length=1)) -> dict[str, Any]:
         return {"found": False, "j_no": key, "source": None, "jobcard": None}
 
     if local:
-        last_visit = _find_last_visit(local.get("mobile", ""), exclude_j_no=key)
+        last_visit = _find_last_visit(
+            local.get("mobile", ""),
+            exclude_j_no=key,
+            regn_no=local.get("regn_no", ""),
+            current_date_iso=local.get("date_iso", ""),
+            exclude_excel_row=local.get("excel_row"),
+        )
         return {
             "found": True,
             "j_no": key,
@@ -431,12 +469,20 @@ def lookup_jobcard(j_no: str = Query(..., min_length=1)) -> dict[str, Any]:
         }
 
     # Build jobcard shape from Excel row
+    card = _excel_visit_to_jobcard(xl, fallback_jno=key)
+    last_visit = _find_last_visit(
+        card.get("mobile", ""),
+        exclude_j_no=key,
+        regn_no=card.get("regn_no", ""),
+        current_date_iso=card.get("date_iso", ""),
+        exclude_excel_row=card.get("excel_row"),
+    )
     return {
         "found": True,
         "j_no": key,
         "source": "excel",
-        "jobcard": _excel_visit_to_jobcard(xl, fallback_jno=key),
-        "last_visit": None,
+        "jobcard": card,
+        "last_visit": last_visit,
     }
 
 
@@ -453,39 +499,71 @@ def list_jobcards(
             _fetch_live_sheet_status(force=True)
         except Exception:
             pass
-    db_items = db.list_jobcards(status=status, date_iso=date_iso, limit=limit)
+    clean_date = date_iso.strip()
+    db_items = db.list_jobcards(status=status, date_iso=clean_date, limit=limit)
     for item in db_items:
         item["source"] = "app_and_excel" if item.get("excel_row") else "app"
 
     items = list(db_items)
-    if date_iso.strip() and include_excel and status.upper() in ("ALL", "COMPLETED"):
+    if include_excel and status.upper() in ("ALL", "COMPLETED"):
         try:
-            xl_visits = get_data_source().lookup_date(date_iso)
+            ds = get_data_source()
+            xl_visits = ds.lookup_date(clean_date) if clean_date else ds.lookup_recent(limit=120)
         except Exception:
             xl_visits = []
 
+        seen_rows = {
+            int(c["excel_row"])
+            for c in db_items
+            if c.get("excel_row") is not None
+        }
         seen_jnos = {
             str(c.get("j_no") or "").strip()
             for c in db_items
             if str(c.get("j_no") or "").strip()
         }
         seen_regns = {
-            (str(c.get("regn_no") or "").strip().upper(), str(c.get("mobile") or "").strip())
+            (str(c.get("date_iso") or "").strip(), _norm_reg(c.get("regn_no")), str(c.get("mobile") or "").strip())
             for c in db_items
-            if str(c.get("regn_no") or "").strip()
+            if _norm_reg(c.get("regn_no"))
         }
 
         for v in xl_visits:
+            vrow = v.get("row_num")
+            if vrow is not None and int(vrow) in seen_rows:
+                continue
             vj = str(v.get("j_no") or "").strip()
-            vr = str(v.get("regn_no") or "").strip().upper()
+            vr = _norm_reg(v.get("regn_no"))
             vm = str(v.get("mobile") or "").strip()
+            vd = str(v.get("date_iso") or "").strip()
             if vj and vj in seen_jnos:
                 continue
-            if vr and (vr, vm) in seen_regns:
+            if vr and (vd, vr, vm) in seen_regns:
                 continue
             items.append(_excel_visit_to_jobcard(v))
 
-    return {"items": items}
+    # Keep OPEN (pending) cards first, then newest date/id/row
+    items.sort(
+        key=lambda c: (
+            0 if c.get("status") == "OPEN" else 1,
+            str(c.get("date_iso") or ""),
+            int(c.get("id") or 0),
+            int(c.get("excel_row") or 0),
+        ),
+        reverse=False,
+    )
+    # Sort within OPEN vs COMPLETED newest-first
+    open_items = sorted(
+        [c for c in items if c.get("status") == "OPEN"],
+        key=lambda c: (str(c.get("date_iso") or ""), int(c.get("id") or 0)),
+        reverse=True,
+    )
+    done_items = sorted(
+        [c for c in items if c.get("status") != "OPEN"],
+        key=lambda c: (str(c.get("date_iso") or ""), int(c.get("id") or 0), int(c.get("excel_row") or 0)),
+        reverse=True,
+    )
+    return {"items": open_items + done_items}
 
 
 @app.get("/api/jobcards/{card_id}")
@@ -493,7 +571,13 @@ def get_jobcard(card_id: int) -> dict[str, Any]:
     card = db.get_jobcard_by_id(card_id)
     if not card:
         raise HTTPException(status_code=404, detail="Job card not found")
-    last_visit = _find_last_visit(card.get("mobile", ""), exclude_j_no=card.get("j_no", ""))
+    last_visit = _find_last_visit(
+        card.get("mobile", ""),
+        exclude_j_no=card.get("j_no", ""),
+        regn_no=card.get("regn_no", ""),
+        current_date_iso=card.get("date_iso", ""),
+        exclude_excel_row=card.get("excel_row"),
+    )
     return {"found": True, "jobcard": card, "last_visit": last_visit}
 
 
@@ -672,6 +756,7 @@ def submit_eod(payload: EodPayload) -> dict[str, Any]:
                 "current_fitted_brand": record["current_fitted_brand"],
                 "current_fitment_date": record["current_fitment_date"],
                 "odometer_at_fitment": record["odometer_at_fitment"],
+                "kms_covered": record["kms_covered"],
                 "new_fitment_date": record["new_fitment_date"],
                 "new_tyre_size": record["new_tyre_size"],
                 "new_brand_fitted": record["new_brand_fitted"],

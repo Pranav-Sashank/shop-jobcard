@@ -77,6 +77,7 @@ class GoogleSheetService(BaseSheetService):
         self._stop_worker = False
         self._refreshing = False
         self._refresh_epoch = 0
+        self._http = httpx.Client(follow_redirects=True, timeout=60.0)
         if self.webapp_url and self.cache_path:
             self._load_disk_cache()
         if self._outbox_db is not None:
@@ -325,14 +326,13 @@ class GoogleSheetService(BaseSheetService):
             if token:
                 params["token"] = token
 
-            with httpx.Client(follow_redirects=True, timeout=90.0) as client:
-                resp = client.get(url, params=params)
-                if resp.status_code in (401, 403) or "accounts.google.com" in str(resp.url):
-                    raise RuntimeError(
-                        "Apps Script denied access (403). In your Google Sheet open Extensions -> Apps Script -> Deploy -> Manage deployments -> Edit (pencil), set 'Execute as' to 'Me' and 'Who has access' to 'Anyone', then click Deploy."
-                    )
-                resp.raise_for_status()
-                body = resp.json()
+            resp = self._http.get(url, params=params)
+            if resp.status_code in (401, 403) or "accounts.google.com" in str(resp.url):
+                raise RuntimeError(
+                    "Apps Script denied access (403). In your Google Sheet open Extensions -> Apps Script -> Deploy -> Manage deployments -> Edit (pencil), set 'Execute as' to 'Me' and 'Who has access' to 'Anyone', then click Deploy."
+                )
+            resp.raise_for_status()
+            body = resp.json()
 
             if not isinstance(body, dict) or not body.get("ok"):
                 raise RuntimeError(
@@ -399,6 +399,85 @@ class GoogleSheetService(BaseSheetService):
             "sheet_name": self.sheet_name,
             "sheet_url": self.sheet_url,
             "last_sync_iso": self.last_sync_iso,
+        }
+
+    def get_fast_next_j_no(self) -> dict[str, Any]:
+        """Fetch latest J.No from Google Sheet fast using tail endpoint (or light column scan fallback)."""
+        with self._lock:
+            url = self.webapp_url
+            token = self.token
+            cache = self._cache
+        if not url:
+            raise RuntimeError("Google Sheet Web App URL is not configured.")
+
+        if self._outbox_db is not None and self._outbox_db.count_outbox() > 0:
+            try:
+                self.flush_outbox()
+            except Exception:
+                pass
+
+        params = {"action": "tail", "rows": "80"}
+        if token:
+            params["token"] = token
+
+        resp = self._http.get(url, params=params)
+        if resp.status_code in (401, 403) or "accounts.google.com" in str(resp.url):
+            raise RuntimeError("Apps Script denied access (403).")
+        resp.raise_for_status()
+        body = resp.json()
+        if not isinstance(body, dict) or not body.get("ok"):
+            raise RuntimeError(
+                body.get("error") if isinstance(body, dict) else "Invalid response from Google Sheet Web App"
+            )
+
+        if body.get("mode") == "tail":
+            raw_rows = body.get("tail") or []
+            start_row = int(body.get("start_row") or 2)
+            # Extract J.No column (col index 17) from tail rows
+            tail_jnos = []
+            for r in raw_rows:
+                if len(r) > 17:
+                    jval = _clean_str(self._normalize_auto_date_jno(r[17]))
+                    if jval:
+                        tail_jnos.append(jval)
+        else:
+            # Fallback if old Apps Script (without action=tail) is still deployed:
+            # Scan only column 17 on Sheet1 in ~3ms instead of rebuilding the 22k-row cache synchronously.
+            s1_rows = body.get("sheet1") or []
+            tail_jnos = []
+            for r in s1_rows[1:]:
+                if len(r) > 17 and r[17] not in ("", None):
+                    jval = _clean_str(self._normalize_auto_date_jno(r[17]))
+                    if jval:
+                        tail_jnos.append(jval)
+            # Refresh full cache in background if row count changed
+            if cache is None or len(s1_rows) + 1 != cache.last_filled_row:
+                self._trigger_background_refresh()
+
+        base_last = cache.last_j_no if cache else ""
+        known_jnos = set(cache.by_j_no.keys()) if cache else set()
+        for jv in tail_jnos:
+            known_jnos.add(jv)
+            if re.fullmatch(r"(?:[0-9]+-)?[0-9]+", jv):
+                base_last = jv
+
+        prefix, sep, _ = base_last.rpartition("-")
+        series = prefix + sep
+        nums = [
+            int(k[len(series):])
+            for k in known_jnos
+            if k.startswith(series) and k[len(series):].isascii() and k[len(series):].isdigit()
+        ]
+        last_j_no = series + str(max(nums)) if nums else base_last
+        _, _, num_part = last_j_no.rpartition("-")
+        next_num = int(num_part or 0) + 1
+        while f"{series}{next_num}" in known_jnos:
+            next_num += 1
+
+        return {
+            "last_j_no": last_j_no,
+            "suggested_next_j_no": f"{series}{next_num}",
+            "total_visits": len(cache.visits) if cache else len(tail_jnos),
         }
 
     def _apply_local_upsert(self, enriched: dict[str, Any], body: dict[str, Any]) -> None:
