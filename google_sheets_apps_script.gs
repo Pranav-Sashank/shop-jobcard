@@ -45,7 +45,13 @@ function parseDateValue(str, tz) {
   if (!s) return "";
   const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (m) {
-    return Utilities.parseDate(m[1] + "-" + m[2] + "-" + m[3] + " 12:00:00", tz, "yyyy-MM-dd HH:mm:ss");
+    // Pass "dd-MMM-yyyy" text so Google Sheets parses the calendar date directly
+    // in the sheet's own timezone without UTC/PST midnight date shifts.
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const mon = months[Number(m[2]) - 1];
+    if (mon) {
+      return Number(m[3]) + "-" + mon + "-" + m[1];
+    }
   }
   return s.toUpperCase();
 }
@@ -232,7 +238,7 @@ function handleUpsert(ss, tz, p) {
       cell.setNumberFormat("@");
     }
     cell.setValue(val);
-    if (val instanceof Date) {
+    if (val instanceof Date || /^\d{1,2}-[A-Za-z]{3}-\d{4}$/.test(String(val))) {
       cell.setNumberFormat("dd-mmm-yyyy");
     }
   });
