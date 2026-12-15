@@ -91,10 +91,26 @@ function doGet(e) {
       return jsonOut({ ok: false, error: "Sheet1 not found in this Google Sheet" });
     }
     if (params.action === "tail") {
-      const tailCount = Math.max(10, Math.min(300, Number(params.rows || 60)));
+      const tailCount = Math.max(10, Math.min(300, Number(params.rows || 120)));
       const lastRow = s1.getLastRow();
       const startRow = Math.max(2, lastRow - tailCount + 1);
       const count = lastRow >= startRow ? lastRow - startRow + 1 : 0;
+      if (params.fields === "jno") {
+        const jnos = count > 0
+          ? s1.getRange(startRow, 18, count, 1).getValues().map(function (row) {
+              return serializeJnoCell(row[0], tz);
+            })
+          : [];
+        return jsonOut({
+          ok: true,
+          mode: "last_jno",
+          sheet_name: ss.getName(),
+          sheet_url: ss.getUrl(),
+          last_row: lastRow,
+          start_row: startRow,
+          jnos: jnos
+        });
+      }
       const tailRows = count > 0 ? s1.getRange(startRow, 1, count, Math.max(20, s1.getLastColumn())).getValues().map(function (row) {
         return row.map(function (cell) { return serializeCell(cell, tz); });
       }) : [];

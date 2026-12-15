@@ -384,13 +384,15 @@
     } catch (_) {}
   }
 
-  async function refreshStatus(force = false) {
+  async function refreshStatus(force = false, opts = {}) {
     try {
       const url = force ? "/api/status?refresh=true" : "/api/status";
       const s = await apiJson(url);
-      state.suggestedNextJno = s.suggested_next_j_no || "1";
-      if ($("btnSuggestJno")) {
-        $("btnSuggestJno").textContent = `Use Next (${state.suggestedNextJno})`;
+      if (!opts.preserveNextJno) {
+        state.suggestedNextJno = s.suggested_next_j_no || "1";
+        if ($("btnSuggestJno")) {
+          $("btnSuggestJno").textContent = `Use Next (${state.suggestedNextJno})`;
+        }
       }
       $("btnGsheetSetup").classList.toggle("btn-connected", Boolean(s.gsheet_connected));
       $("btnGsheetSetup").textContent = s.gsheet_connected ? "Google Sheet (Live)" : "Google Sheet";
@@ -1585,9 +1587,14 @@
       state.suggestedNextJno = nextJno;
       $("eodJno").value = nextJno;
       const lastLabel = res.last_j_no ? ` (last in sheet: ${res.last_j_no})` : "";
-      $("eodLoadStatus").textContent = `Next Job ID: ${nextJno}${lastLabel}`;
-      showToast(`Fetched next Job ID ${nextJno} from sheet${lastLabel}.`);
-      refreshStatus(false);
+      if (res.apps_script_outdated) {
+        $("eodLoadStatus").textContent = `Next Job ID: ${nextJno}${lastLabel} — Redeploy Apps Script (New version) for <1s speed`;
+        showToast(`Fetched ${nextJno}${lastLabel}. Redeploy Apps Script (New version) in Google Sheet for fast <1s fetch.`);
+      } else {
+        $("eodLoadStatus").textContent = `Next Job ID: ${nextJno}${lastLabel}`;
+        showToast(`Fetched next Job ID ${nextJno} from sheet${lastLabel}.`);
+      }
+      refreshStatus(false, { preserveNextJno: true });
       loadTodayCards(false);
       $("eodOdometer").focus();
     } catch (err) {

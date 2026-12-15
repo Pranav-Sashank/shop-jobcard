@@ -140,6 +140,16 @@ class ShopDatabase:
         with self._lock, self._connect() as conn:
             return int(conn.execute("SELECT COUNT(*) FROM gsheet_outbox").fetchone()[0])
 
+    def list_outbox(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, op, payload_json FROM gsheet_outbox ORDER BY id ASC"
+            ).fetchall()
+            return [
+                {"id": r["id"], "op": r["op"], "payload": json.loads(r["payload_json"] or "{}")}
+                for r in rows
+            ]
+
     def complete_outbox(self, item_id: int) -> None:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM gsheet_outbox WHERE id = ?", (item_id,))
@@ -243,16 +253,41 @@ class ShopDatabase:
             cur = conn.execute("DELETE FROM jobcards WHERE id = ?", (card_id,))
             return cur.rowcount > 0
 
-    def sync_deleted_excel_row(self, row_num: int) -> None:
+    def sync_deleted_excel_row(self, row_num: int, j_no: str = "", regn_no: str = "") -> None:
         with self._lock, self._connect() as conn:
-            conn.execute(
-                "UPDATE jobcards SET excel_row = NULL, status = 'OPEN' WHERE excel_row = ?",
+            cur = conn.execute(
+                "UPDATE jobcards SET excel_row = NULL, status = 'OPEN', j_no = '' WHERE excel_row = ?",
                 (row_num,),
             )
+            if cur.rowcount == 0 and j_no.strip():
+                if regn_no.strip():
+                    conn.execute(
+                        "UPDATE jobcards SET excel_row = NULL, status = 'OPEN', j_no = '' "
+                        "WHERE j_no = ? AND UPPER(regn_no) = UPPER(?) AND status = 'COMPLETED'",
+                        (j_no.strip(), regn_no.strip()),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE jobcards SET excel_row = NULL, status = 'OPEN', j_no = '' "
+                        "WHERE j_no = ? AND status = 'COMPLETED'",
+                        (j_no.strip(),),
+                    )
             conn.execute(
                 "UPDATE jobcards SET excel_row = excel_row - 1 WHERE excel_row > ?",
                 (row_num,),
             )
+
+    def has_pending_jobcard_jno(self, j_no: str) -> bool:
+        """Return True only when an unsynced/OPEN local card holds this J.No."""
+        key = str(j_no).strip()
+        if not key:
+            return False
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM jobcards WHERE j_no = ? AND (status = 'OPEN' OR excel_row IS NULL) LIMIT 1",
+                (key,),
+            ).fetchone()
+            return row is not None
 
     def get_jobcard_by_jno(self, j_no: str) -> dict[str, Any] | None:
         key = str(j_no).strip()

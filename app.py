@@ -246,7 +246,7 @@ def sync_gsheet_now() -> dict[str, Any]:
 def _resolve_next_j_no(sheet_status: dict[str, Any]) -> str:
     candidate = str(sheet_status.get("suggested_next_j_no") or "1")
     prefix, sep, number = candidate.rpartition("-")
-    while db.get_jobcard_by_jno(candidate):
+    while db.has_pending_jobcard_jno(candidate):
         number = str(int(number or 0) + 1)
         candidate = prefix + sep + number
     return candidate
@@ -310,6 +310,7 @@ def get_next_j_no() -> dict[str, Any]:
         "source_mode": "gsheet" if gs_mode else "excel",
         "total_visits": sheet_status.get("total_visits", 0),
         "last_sync_iso": gsheet.last_sync_iso if gs_mode else "",
+        "apps_script_outdated": bool(sheet_status.get("apps_script_outdated", False)),
     }
 
 
@@ -609,7 +610,7 @@ def delete_excel_listing(payload: DeleteExcelPayload) -> dict[str, Any]:
 
     deleted_row = int(res.get("deleted_row") or payload.row_num)
     if (res.get("sheet") or payload.sheet or "Sheet1") == "Sheet1":
-        db.sync_deleted_excel_row(deleted_row)
+        db.sync_deleted_excel_row(deleted_row, j_no=payload.j_no, regn_no=payload.regn_no)
     if payload.card_id is not None:
         db.delete_jobcard(payload.card_id)
 

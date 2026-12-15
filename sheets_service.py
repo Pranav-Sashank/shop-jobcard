@@ -72,12 +72,15 @@ class GoogleSheetService(BaseSheetService):
         self._last_loaded_mono = 0.0
         self._sync_lock = threading.Lock()
         self._write_lock = threading.Lock()
+        self._outbox_run_lock = threading.Lock()
+        self._tail_http_lock = threading.Lock()
         self._disk_lock = threading.Lock()
         self._outbox_event = threading.Event()
         self._stop_worker = False
         self._refreshing = False
         self._refresh_epoch = 0
         self._http = httpx.Client(follow_redirects=True, timeout=60.0)
+        self._tail_http = httpx.Client(follow_redirects=True, timeout=60.0)
         if self.webapp_url and self.cache_path:
             self._load_disk_cache()
         if self._outbox_db is not None:
@@ -304,6 +307,44 @@ class GoogleSheetService(BaseSheetService):
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _ingest_readall_body(self, url: str, epoch: int, body: dict[str, Any]) -> ExcelCache:
+        sheet_name = str(body.get("sheet_name") or "Google Sheet")
+        sheet_url = str(body.get("sheet_url") or "")
+        s1_rows = body.get("sheet1") or []
+        matched_rows = body.get("matched") or []
+
+        for i in range(1, len(s1_rows)):
+            if len(s1_rows[i]) > 17:
+                s1_rows[i][17] = self._normalize_auto_date_jno(s1_rows[i][17])
+        for i in range(1, len(matched_rows)):
+            if len(matched_rows[i]) > 7:
+                matched_rows[i][7] = self._normalize_auto_date_jno(matched_rows[i][7])
+
+        now_mono = time.monotonic()
+        sheets_data = [
+            (PRIMARY, 3, (1, 2, 3, 4, 5, 11, 17, 18, 19), s1_rows),
+        ]
+        if matched_rows:
+            sheets_data.append(
+                (MATCHED, 2, (6, 1, 2, 4, 0, 8, 7, 3, 5), matched_rows)
+            )
+
+        cache = self._build_cache(sheets_data, mtime=now_mono)
+        sync_iso = dt.datetime.now().isoformat(timespec="seconds")
+
+        with self._lock:
+            if self._refresh_epoch != epoch or self.webapp_url != url:
+                if self._cache is not None:
+                    return self._cache
+            self.sheet_name = sheet_name
+            self.sheet_url = sheet_url
+            self._cache = cache
+            self._last_loaded_mono = now_mono
+            self.last_sync_iso = sync_iso
+
+        self._save_disk_cache_async()
+        return cache
+
     def _fetch_and_build_cache(self, force: bool = False) -> ExcelCache:
         request_mono = time.monotonic()
         with self._sync_lock:
@@ -339,42 +380,7 @@ class GoogleSheetService(BaseSheetService):
                     body.get("error") if isinstance(body, dict) else "Invalid response from Google Sheet Web App"
                 )
 
-            sheet_name = str(body.get("sheet_name") or "Google Sheet")
-            sheet_url = str(body.get("sheet_url") or "")
-            s1_rows = body.get("sheet1") or []
-            matched_rows = body.get("matched") or []
-
-            for i in range(1, len(s1_rows)):
-                if len(s1_rows[i]) > 17:
-                    s1_rows[i][17] = self._normalize_auto_date_jno(s1_rows[i][17])
-            for i in range(1, len(matched_rows)):
-                if len(matched_rows[i]) > 7:
-                    matched_rows[i][7] = self._normalize_auto_date_jno(matched_rows[i][7])
-
-            now_mono = time.monotonic()
-            sheets_data = [
-                (PRIMARY, 3, (1, 2, 3, 4, 5, 11, 17, 18, 19), s1_rows),
-            ]
-            if matched_rows:
-                sheets_data.append(
-                    (MATCHED, 2, (6, 1, 2, 4, 0, 8, 7, 3, 5), matched_rows)
-                )
-
-            cache = self._build_cache(sheets_data, mtime=now_mono)
-            sync_iso = dt.datetime.now().isoformat(timespec="seconds")
-
-            with self._lock:
-                if self._refresh_epoch != epoch or self.webapp_url != url:
-                    if self._cache is not None:
-                        return self._cache
-                self.sheet_name = sheet_name
-                self.sheet_url = sheet_url
-                self._cache = cache
-                self._last_loaded_mono = now_mono
-                self.last_sync_iso = sync_iso
-
-            self._save_disk_cache_async()
-            return cache
+            return self._ingest_readall_body(url, epoch, body)
 
     def _ensure_loaded(self, force: bool = False) -> ExcelCache:
         with self._lock:
@@ -401,12 +407,32 @@ class GoogleSheetService(BaseSheetService):
             "last_sync_iso": self.last_sync_iso,
         }
 
+    def _pending_outbox_jno_delta(self) -> tuple[set[str], set[str]]:
+        if self._outbox_db is None or not hasattr(self._outbox_db, "list_outbox"):
+            return set(), set()
+        upserts: set[str] = set()
+        deletes: set[str] = set()
+        for item in self._outbox_db.list_outbox():
+            op = item.get("op")
+            payload = item.get("payload") or {}
+            if op == "upsert":
+                j_no = _clean_str((payload.get("enriched") or {}).get("j_no"))
+                if j_no:
+                    upserts.add(j_no)
+                    deletes.discard(j_no)
+            elif op == "delete":
+                j_no = _clean_str(payload.get("j_no"))
+                if j_no:
+                    upserts.discard(j_no)
+                    deletes.add(j_no)
+        return upserts, deletes
+
     def get_fast_next_j_no(self) -> dict[str, Any]:
-        """Fetch latest J.No from Google Sheet fast using tail endpoint (or light column scan fallback)."""
+        """Fetch latest J.No from Google Sheet fast using tail/last_jno endpoint."""
         with self._lock:
             url = self.webapp_url
             token = self.token
-            cache = self._cache
+            epoch = self._refresh_epoch
         if not url:
             raise RuntimeError("Google Sheet Web App URL is not configured.")
 
@@ -416,11 +442,12 @@ class GoogleSheetService(BaseSheetService):
             except Exception:
                 pass
 
-        params = {"action": "tail", "rows": "80"}
+        params = {"action": "tail", "fields": "jno", "rows": "150"}
         if token:
             params["token"] = token
 
-        resp = self._http.get(url, params=params)
+        with self._tail_http_lock:
+            resp = self._tail_http.get(url, params=params)
         if resp.status_code in (401, 403) or "accounts.google.com" in str(resp.url):
             raise RuntimeError("Apps Script denied access (403).")
         resp.raise_for_status()
@@ -430,36 +457,103 @@ class GoogleSheetService(BaseSheetService):
                 body.get("error") if isinstance(body, dict) else "Invalid response from Google Sheet Web App"
             )
 
-        if body.get("mode") == "tail":
+        mode = body.get("mode")
+        apps_script_outdated = mode not in ("last_jno", "tail")
+        tail_jnos: list[str] = []
+        tail_by_row: dict[int, str] = {}
+        start_row = 2
+        last_row = 2
+
+        if mode == "last_jno":
+            start_row = int(body.get("start_row") or 2)
+            last_row = int(body.get("last_row") or start_row)
+            raw_jnos = body.get("jnos") or []
+            for offset, raw_val in enumerate(raw_jnos):
+                jval = _clean_str(self._normalize_auto_date_jno(raw_val))
+                tail_by_row[start_row + offset] = jval
+                if jval:
+                    tail_jnos.append(jval)
+        elif mode == "tail":
             raw_rows = body.get("tail") or []
             start_row = int(body.get("start_row") or 2)
-            # Extract J.No column (col index 17) from tail rows
-            tail_jnos = []
-            for r in raw_rows:
-                if len(r) > 17:
-                    jval = _clean_str(self._normalize_auto_date_jno(r[17]))
-                    if jval:
-                        tail_jnos.append(jval)
+            last_row = int(body.get("last_row") or (start_row + len(raw_rows) - 1))
+            for offset, r in enumerate(raw_rows):
+                jval = _clean_str(self._normalize_auto_date_jno(r[17])) if len(r) > 17 else ""
+                tail_by_row[start_row + offset] = jval
+                if jval:
+                    tail_jnos.append(jval)
         else:
             # Fallback if old Apps Script (without action=tail) is still deployed:
-            # Scan only column 17 on Sheet1 in ~3ms instead of rebuilding the 22k-row cache synchronously.
+            # Extract J.No column immediately, then ingest the already-downloaded payload in background.
             s1_rows = body.get("sheet1") or []
-            tail_jnos = []
             for r in s1_rows[1:]:
                 if len(r) > 17 and r[17] not in ("", None):
                     jval = _clean_str(self._normalize_auto_date_jno(r[17]))
                     if jval:
                         tail_jnos.append(jval)
-            # Refresh full cache in background if row count changed
-            if cache is None or len(s1_rows) + 1 != cache.last_filled_row:
-                self._trigger_background_refresh()
+            if self._outbox_db is None or self._outbox_db.count_outbox() == 0:
+                threading.Thread(
+                    target=self._ingest_readall_body,
+                    args=(url, epoch, body),
+                    daemon=True,
+                ).start()
 
-        base_last = cache.last_j_no if cache else ""
-        known_jnos = set(cache.by_j_no.keys()) if cache else set()
-        for jv in tail_jnos:
-            known_jnos.add(jv)
-            if re.fullmatch(r"(?:[0-9]+-)?[0-9]+", jv):
-                base_last = jv
+        pending_upserts, pending_deletes = self._pending_outbox_jno_delta()
+
+        with self._lock:
+            cache = self._cache
+            if not apps_script_outdated:
+                # Reconcile cached Sheet1 rows covered by [start_row..last_row] (and prune deleted > last_row)
+                if cache is not None:
+                    live_tail_set = set(tail_jnos)
+                    cache_changed = False
+                    new_visits: list[VisitRecord] = []
+                    for v in cache.visits:
+                        if v.sheet == PRIMARY and v.row_num > last_row:
+                            cache_changed = True
+                            continue
+                        if v.sheet == PRIMARY and v.row_num >= start_row:
+                            sheet_j = tail_by_row.get(v.row_num, "")
+                            if v.j_no and v.j_no not in live_tail_set and v.j_no != sheet_j:
+                                cache_changed = True
+                                if not sheet_j:
+                                    # Row was deleted/shifted or J.No cleared in Google Sheet
+                                    continue
+                                v.j_no = sheet_j
+                        new_visits.append(v)
+                    if cache_changed:
+                        cache.visits = new_visits
+                        cache.last_filled_row = last_row
+                        self._rebuild_cache_indexes(cache, exact_last_row=True)
+                        self._save_disk_cache_async()
+                        self._trigger_background_refresh()
+                    elif last_row != cache.last_filled_row:
+                        self._trigger_background_refresh()
+
+                known_jnos = (
+                    {
+                        v.j_no
+                        for v in cache.visits
+                        if v.j_no and not (v.sheet == PRIMARY and v.row_num >= start_row)
+                    }
+                    if cache is not None
+                    else set()
+                )
+                known_jnos.update(tail_jnos)
+            else:
+                known_jnos = set(tail_jnos)
+
+            known_jnos.update(pending_upserts)
+            known_jnos.difference_update(pending_deletes)
+
+            base_last = ""
+            for jv in tail_jnos:
+                if re.fullmatch(r"(?:[0-9]+-)?[0-9]+", jv):
+                    base_last = jv
+            if not base_last and cache is not None and cache.last_j_no in known_jnos:
+                base_last = cache.last_j_no
+
+            total_visits = len(cache.visits) if cache is not None else len(tail_jnos)
 
         prefix, sep, _ = base_last.rpartition("-")
         series = prefix + sep
@@ -474,10 +568,16 @@ class GoogleSheetService(BaseSheetService):
         while f"{series}{next_num}" in known_jnos:
             next_num += 1
 
+        if not apps_script_outdated and cache is not None:
+            with self._lock:
+                if self._cache is cache:
+                    cache.last_j_no = last_j_no
+
         return {
             "last_j_no": last_j_no,
             "suggested_next_j_no": f"{series}{next_num}",
-            "total_visits": len(cache.visits) if cache else len(tail_jnos),
+            "total_visits": total_visits,
+            "apps_script_outdated": apps_script_outdated,
         }
 
     def _apply_local_upsert(self, enriched: dict[str, Any], body: dict[str, Any]) -> None:
@@ -669,12 +769,13 @@ class GoogleSheetService(BaseSheetService):
     def flush_outbox(self) -> None:
         if self._outbox_db is None:
             return
-        while True:
-            item = self._outbox_db.peek_outbox()
-            if not item or not self.webapp_url:
-                break
-            self._execute_outbox_item(item)
-            self._outbox_db.complete_outbox(item["id"])
+        with self._outbox_run_lock:
+            while True:
+                item = self._outbox_db.peek_outbox()
+                if not item or not self.webapp_url:
+                    break
+                self._execute_outbox_item(item)
+                self._outbox_db.complete_outbox(item["id"])
 
     def stop(self) -> None:
         self._stop_worker = True
@@ -685,25 +786,28 @@ class GoogleSheetService(BaseSheetService):
             self._outbox_event.wait(timeout=5.0)
             self._outbox_event.clear()
             while not self._stop_worker and self._outbox_db is not None:
-                item = self._outbox_db.peek_outbox()
-                if not item or not self.webapp_url:
-                    break
-                try:
-                    self._execute_outbox_item(item)
-                    self._outbox_db.complete_outbox(item["id"])
-                except Exception as exc:
-                    err_str = str(exc)
-                    self._outbox_db.fail_outbox(item["id"], err_str)
-                    lower = err_str.lower()
-                    if (
-                        "already belongs to another vehicle" in lower
-                        or "invalid token" in lower
-                        or ("required" in lower and "job card" in lower)
-                    ):
-                        # Non-retryable validation failure: drop so queue stays unblocked
+                wait_s = 0.0
+                with self._outbox_run_lock:
+                    item = self._outbox_db.peek_outbox()
+                    if not item or not self.webapp_url:
+                        break
+                    try:
+                        self._execute_outbox_item(item)
                         self._outbox_db.complete_outbox(item["id"])
-                        continue
-                    wait_s = min(30.0, float(2 ** min(int(item.get("attempts") or 0), 4)))
+                    except Exception as exc:
+                        err_str = str(exc)
+                        self._outbox_db.fail_outbox(item["id"], err_str)
+                        lower = err_str.lower()
+                        if (
+                            "already belongs to another vehicle" in lower
+                            or "invalid token" in lower
+                            or ("required" in lower and "job card" in lower)
+                        ):
+                            # Non-retryable validation failure: drop so queue stays unblocked
+                            self._outbox_db.complete_outbox(item["id"])
+                            continue
+                        wait_s = min(30.0, float(2 ** min(int(item.get("attempts") or 0), 4)))
+                if wait_s > 0.0:
                     time.sleep(wait_s)
                     break
 
