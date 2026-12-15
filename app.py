@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -18,11 +19,15 @@ from sheets_service import GoogleSheetService
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_EXCEL_PATH = BASE_DIR / "PCR_CUSTOMER_LIST_MERGED_SORTED.xlsx"
+DEFAULT_GSHEET_URL = "https://script.google.com/macros/s/AKfycbwjuGa2DdCjQPtQYr23rybUdSj30sLMhlMjK_LPQO96A5qpj4ZCXabJVp08KnwhsLlYPw/exec"
 APPS_SCRIPT_PATH = BASE_DIR / "google_sheets_apps_script.gs"
 DB_PATH = BASE_DIR / "shop.db"
 STATIC_DIR = BASE_DIR / "static"
 
 db = ShopDatabase(DB_PATH)
+if db.get_setting("gsheet_url", "__UNSET__") == "__UNSET__":
+    db.set_setting("gsheet_url", DEFAULT_GSHEET_URL)
+
 excel = ExcelService(DEFAULT_EXCEL_PATH, backup_dir=BASE_DIR / "backups")
 gsheet = GoogleSheetService(
     db.get_setting("gsheet_url"),
@@ -30,6 +35,14 @@ gsheet = GoogleSheetService(
     cache_path=BASE_DIR / "gsheet_cache.json",
     outbox_db=db,
 )
+
+
+def _warmup_gsheet_cache() -> None:
+    if is_gsheet_mode() and gsheet._cache is None:
+        try:
+            gsheet._ensure_loaded(force=False)
+        except Exception:
+            pass
 
 
 def is_gsheet_mode() -> bool:
@@ -44,6 +57,7 @@ def get_data_source() -> BaseSheetService:
 app = FastAPI(title="Lakshmi Sahasra Tyre Zone - Job Card")
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+threading.Thread(target=_warmup_gsheet_cache, daemon=True).start()
 
 
 @app.middleware("http")

@@ -40,6 +40,7 @@ if errorlevel 1 (
 )
 
 echo [2/4] Registering silent background server at Windows logon...
+schtasks /End /TN "LakshmiSahasraJobCard" >nul 2>&1
 schtasks /Create /F /SC ONLOGON /TN "LakshmiSahasraJobCard" /TR "\"%PYW_CMD%\" \"%APP_DIR%\run_shop.py\" --bg" >nul 2>&1
 if errorlevel 1 (
   echo [WARN] Could not register Scheduled Task; Desktop icon will start the silent server on first click.
