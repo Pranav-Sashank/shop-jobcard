@@ -33,6 +33,30 @@ PRIMARY = "Sheet1"
 MATCHED = "JAN-15 Visits (Matched)"
 
 
+DEFAULT_COMPANIES = (
+    "MARUTI SUZUKI",
+    "MARUTI",
+    "HYUNDAI",
+    "TATA",
+    "MAHINDRA",
+    "HONDA",
+    "TOYOTA",
+    "KIA",
+    "FORD",
+    "VOLKSWAGEN",
+    "SKODA",
+    "RENAULT",
+    "NISSAN",
+    "MG",
+    "JEEP",
+    "CHEVROLET",
+    "FIAT",
+    "BMW",
+    "AUDI",
+    "MERCEDES",
+)
+
+
 def normalize_phone(value: Any) -> str:
     """Normalize phone input to digits (last 10 digits if >=10)."""
     if value is None:
@@ -441,7 +465,10 @@ class BaseSheetService:
     def _get_known_companies(self) -> list[str]:
         if self._cache is not None:
             return self._cache.known_companies
-        return self._ensure_loaded().known_companies
+        try:
+            return self._ensure_loaded().known_companies
+        except (FileNotFoundError, OSError, ValueError):
+            return list(DEFAULT_COMPANIES)
 
     def split_make_and_model(
         self, make_model: str, explicit_company: str = "", explicit_vehicle: str = ""

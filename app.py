@@ -367,7 +367,19 @@ def lookup_phone(q: str = Query(..., min_length=1)) -> dict[str, Any]:
     if not norm:
         return {"phone": "", "email": "", "visits": [], "vehicles": []}
 
-    result = get_data_source().lookup_phone(norm)
+    try:
+        result = get_data_source().lookup_phone(norm)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="No sheet connected yet. Click 'Google Sheet' in the top bar to connect your Google Sheet URL, or place PCR_CUSTOMER_LIST_MERGED_SORTED.xlsx in the shop folder.",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not read customer sheet: {exc}",
+        ) from exc
+
     saved_email = db.get_customer_email(norm)
     local_cards = db.get_jobcards_by_mobile(norm)
     if not saved_email:
