@@ -16,6 +16,15 @@ if not exist "%APP_DIR%run_shop.py" (
 
 cd /d "%APP_DIR%" || exit /b 1
 
+:: Optional fast-forward update from GitHub when online (ignored if offline or no git)
+if exist ".git" (
+  where git >nul 2>&1
+  if not errorlevel 1 (
+    echo Checking for app updates...
+    git pull --ff-only >nul 2>&1
+  )
+)
+
 set "PY_CMD="
 set "PY_ARG="
 if exist "%LocalAppData%\Programs\Python\Python313\python.exe" set "PY_CMD=%LocalAppData%\Programs\Python\Python313\python.exe"
@@ -54,5 +63,6 @@ echo Starting Lakshmi Sahasra Tyre Zone server on http://127.0.0.1:8000/ ...
 echo Keep this window open while using the app.
 echo %DATE% %TIME% Starting shop > "%APP_DIR%shop-startup.log"
 "%PY_CMD%" %PY_ARG% -u run_shop.py
-echo Exit code %ERRORLEVEL% >> "%APP_DIR%shop-startup.log"
-pause
+set "EXIT_CODE=%ERRORLEVEL%"
+echo Exit code %EXIT_CODE% >> "%APP_DIR%shop-startup.log"
+if not "%EXIT_CODE%"=="0" pause
