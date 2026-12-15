@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lakshmi Sahasra Tyre Zone - Job Card</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261213_25" />
+</head>
+<body>
+  <header class="topbar no-print">
+    <div class="topbar-left">
+      <span class="brand-title">LAKSHMI SAHASRA TYRE ZONE</span>
+      <nav class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="jobcard" type="button">Job Card</button>
+        <button class="tab-btn" data-tab="eod" type="button">EOD Update</button>
+        <button class="tab-btn" data-tab="history" type="button">Saved Cards</button>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <span id="statusSummary" class="status-text">Loading Sheet...</span>
+      <button id="btnSyncSheet" class="btn btn-sm" type="button">Sync Sheet</button>
+      <button id="btnGsheetSetup" class="btn btn-sm" type="button">Google Sheet</button>
+      <a href="/api/download/start-app" download="start_app.bat" class="btn btn-sm" style="text-decoration:none;">Download start_app.bat</a>
+      <a href="/api/download/workbook" download="PCR_CUSTOMER_LIST_MERGED_SORTED.xlsx" class="btn btn-sm" style="text-decoration:none;">Download Excel</a>
+    </div>
+  </header>
+
+  <section id="gsheetSetupBar" class="gsheet-bar no-print hidden">
+    <div class="gsheet-bar-top">
+      <div>
+        <strong>Connect Live Google Sheet (Editable by Staff)</strong>
+        <span id="gsheetConfigStatus" class="muted" style="margin-left:8px;">Using local Excel file</span>
+        <a id="gsheetOpenLink" href="#" target="_blank" rel="noopener" class="link-btn hidden" style="margin-left:8px;">Open Google Sheet</a>
+      </div>
+      <div class="toolbar-group">
+        <button id="btnCopyAppsScript" class="btn btn-sm" type="button">Copy Apps Script</button>
+        <button id="btnGsheetClose" class="btn btn-sm" type="button">Close</button>
+      </div>
+    </div>
+    <div class="gsheet-steps muted">
+      1. Upload <code>PCR_CUSTOMER_LIST_MERGED_SORTED.xlsx</code> to Google Drive &rarr; open in Google Sheets &rarr; <strong>File &rarr; Save as Google Sheets</strong>.
+      2. In that Google Sheet open <strong>Extensions &rarr; Apps Script</strong>, paste the script from <strong>Copy Apps Script</strong>, then click <strong>Deploy &rarr; New deployment &rarr; Web app</strong> (Execute as: <em>Me</em>, Access: <em>Anyone</em>).
+      3. Paste the Web App URL below and click <strong>Connect &amp; Sync</strong>.
+    </div>
+    <div class="gsheet-inputs-row">
+      <input id="gsheetUrlInput" type="url" class="input-inline" placeholder="Paste Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec)" />
+      <input id="gsheetTokenInput" type="text" class="input-token" placeholder="Optional Secret Token" />
+      <button id="btnGsheetConnect" class="btn btn-sm btn-primary" type="button">Connect &amp; Sync</button>
+      <button id="btnGsheetDisconnect" class="btn btn-sm" type="button">Use Local Excel</button>
+    </div>
+  </section>
+
+  <div id="toast" class="toast no-print hidden" role="status"></div>
+  <div id="deleteProgressBox" class="delete-progress no-print hidden" role="status" aria-live="polite">
+    <div class="delete-progress-header">
+      <span id="deleteProgressText">Deleting listing...</span>
+      <span id="deleteProgressPct">0%</span>
+    </div>
+    <div class="delete-progress-track">
+      <div id="deleteProgressFill" class="delete-progress-fill"></div>
+    </div>
+  </div>
+
+  <!-- CLOCK PICKER POPOVER -->
+  <div id="clockModal" class="clock-modal no-print hidden" role="dialog" aria-label="Select Time">
+    <div class="clock-box">
+      <div class="clock-header">
+        <div class="clock-digital">
+          <button type="button" id="clkModeHour" class="clk-seg active">12</button>
+          <span>:</span>
+          <button type="button" id="clkModeMin" class="clk-seg">00</button>
+        </div>
+        <div class="clock-ampm">
+          <button type="button" id="clkAm" class="clk-ampm-btn active">AM</button>
+          <button type="button" id="clkPm" class="clk-ampm-btn">PM</button>
+        </div>
+      </div>
+      <div class="clock-face-wrap">
+        <svg id="clockSvg" viewBox="0 0 220 220" class="clock-svg">
+          <circle cx="110" cy="110" r="98" fill="#fafafa" stroke="#d4d4d4" stroke-width="1.5" />
+          <line id="clockHand" x1="110" y1="110" x2="110" y2="32" stroke="#111111" stroke-width="2" />
+          <circle id="clockHandTip" cx="110" cy="32" r="14" fill="#111111" />
+          <circle cx="110" cy="110" r="3.5" fill="#111111" />
+          <g id="clockNumbers"></g>
+        </svg>
+      </div>
+      <div class="clock-footer">
+        <button type="button" id="clkNow" class="btn btn-sm">Now</button>
+        <button type="button" id="clkClear" class="btn btn-sm">Clear</button>
+        <div class="clock-footer-right">
+          <button type="button" id="clkCancel" class="btn btn-sm">Cancel</button>
+          <button type="button" id="clkOk" class="btn btn-sm btn-primary">Set</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 1: JOB CARD (DATA ENTRY) -->
+  <main id="tab-jobcard" class="tab-panel active">
+    <div class="toolbar no-print">
+      <div class="toolbar-group">
+        <button id="btnNewCard" class="btn" type="button">New / Clear</button>
+        <button id="btnSaveCard" class="btn btn-primary" type="button">Save Job Card</button>
+        <button id="btnPrintCard" class="btn" type="button">Print Job Card</button>
+        <label class="toolbar-chk"><input id="chkAllItems" type="checkbox" /> All Vehicle Items</label>
+        <label class="toolbar-chk"><input id="chkAllServices" type="checkbox" /> All Services</label>
+        <label class="toolbar-field">
+          <span>No. of Tyres:</span>
+          <input id="jcTyres" type="text" class="input-xs" placeholder="At EOD" autocomplete="off" />
+        </label>
+        <span id="jcLastKmsHint" class="status-text"></span>
+      </div>
+      <div class="toolbar-group">
+        <button id="btnDownloadPdf" class="btn" type="button">Download PDF</button>
+        <button id="btnCopyExcel" class="btn" type="button">Copy for Excel</button>
+        <button id="btnDownloadExcel" class="btn" type="button">Download Excel</button>
+      </div>
+    </div>
+
+    <div class="jobcard-workspace">
+      <!-- LEFT: EXACT MODEL JOB CARD MATCHING jobcard.pdf -->
+      <div class="jobcard-main-col">
+      <section class="jobcard-sheet" id="printableJobCard">
+        <div class="jc-header">
+          <div class="jc-logo-wrap">
+            <img src="/static/assets/mrf_logo.png" alt="MRF T&amp;S" class="mrf-logo-img" />
+          </div>
+          <div class="jc-title-block">
+            <div class="jc-title">JOB CARD</div>
+            <div class="jc-subtitle">VEHICLE ACKNOWLEDGEMENT - DELIVERY AUTHORISATION SLIP</div>
+          </div>
+          <div class="jc-shop-info">
+            <div class="jc-shop-name">LAKSHMI SAHASRA TYRE ZONE</div>
+            <div class="jc-shop-sub">MRF TYRES AND SERVICE FRANCHISE</div>
+            <div># 12-4-102/2, Pudimadaka Road,</div>
+            <div>Near Visakha Dairy Zonal Office, ANAKAPALLI .</div>
+            <div>Cell : 92470 26666 / 92466 46606</div>
+            <div>email : mrfakp@gmail.com</div>
+          </div>
+        </div>
+
+        <div class="jc-top-grid">
+          <div class="jc-box jc-customer-box">
+            <div class="jc-line-field">
+              <label for="jcName">NAME</label>
+              <input id="jcName" type="text" autocomplete="off" />
+            </div>
+            <div class="jc-line-row">
+              <div class="jc-line-field flex-1">
+                <label for="jcAddress">ADDRESS</label>
+                <input id="jcAddress" type="text" autocomplete="off" />
+              </div>
+              <div class="jc-line-field flex-1">
+                <label for="jcEmail">EMAIL</label>
+                <input id="jcEmail" type="email" autocomplete="off" />
+              </div>
+            </div>
+            <div class="jc-line-field">
+              <label for="jcMobile">CONTACT No.</label>
+              <input id="jcMobile" type="text" inputmode="numeric" autocomplete="off" />
+            </div>
+          </div>
+
+          <div class="jc-box jc-meta-box">
+            <div class="jc-meta-cell">
+              <label for="jcNo">JOB CARD No.</label>
+              <input id="jcNo" type="text" value="2-" placeholder="2-" autocomplete="off" />
+            </div>
+            <div class="jc-meta-cell">
+              <label for="jcDate">DATE</label>
+              <input id="jcDate" type="date" />
+            </div>
+            <div class="jc-meta-cell">
+              <label for="jcTimeIn">TIME IN :</label>
+              <input id="jcTimeIn" type="text" class="clock-input" readonly placeholder="--:--" />
+            </div>
+            <div class="jc-meta-cell">
+              <label for="jcTimeOut">TIME OUT :</label>
+              <input id="jcTimeOut" type="text" class="clock-input" readonly placeholder="--:--" />
+            </div>
+          </div>
+        </div>
+
+        <div class="jc-box jc-vehicle-grid">
+          <div class="jc-veh-cell">
+            <label for="jcVehicleMakeModel">VEHICLE MAKE &amp; MODEL</label>
+            <input id="jcVehicleMakeModel" type="text" autocomplete="off" />
+          </div>
+          <div class="jc-veh-cell">
+            <label for="jcRegnNo">REGN No.</label>
+            <input id="jcRegnNo" type="text" class="uppercase-input" autocomplete="off" />
+          </div>
+          <div class="jc-veh-cell">
+            <label for="jcOdometer">ODOMETER READING</label>
+            <input id="jcOdometer" type="text" inputmode="numeric" placeholder="At EOD" autocomplete="off" />
+          </div>
+          <div class="jc-veh-cell">
+            <label for="jcAvgKms">AVG KMS RUN / DAY</label>
+            <input id="jcAvgKms" type="text" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="jc-box jc-inspection-grid">
+          <div class="jc-body-check">
+            <img src="/static/assets/car_diagram.png" alt="Vehicle Body Diagram" class="car-diagram-img" />
+            <div class="jc-scratch-dent">
+              <label class="chk-label">SCRATCH <input type="checkbox" data-chk="scratch" /></label>
+              <label class="chk-label">DENT <input type="checkbox" data-chk="dent" /></label>
+            </div>
+          </div>
+
+          <div class="jc-items-area">
+            <div class="jc-items-grid">
+              <label class="chk-item"><span>VEHICLE DOCUMENT BOOK</span><input type="checkbox" data-chk="vehicle_document_book" /></label>
+              <label class="chk-item"><span>IDOL</span><input type="checkbox" data-chk="idol" /></label>
+              <label class="chk-item"><span>WHEEL CAPS</span><input type="checkbox" data-chk="wheel_caps" /></label>
+              <label class="chk-item"><span>STEREO SPEAKER</span><input type="checkbox" data-chk="stereo_speaker" /></label>
+              <label class="chk-item"><span>FLOOR MATS</span><input type="checkbox" data-chk="floor_mats" /></label>
+              <label class="chk-item"><span>TOOK KIT</span><input type="checkbox" data-chk="tool_kit" /></label>
+              <label class="chk-item"><span>AIR FRESHNER</span><input type="checkbox" data-chk="air_freshner" /></label>
+              <label class="chk-item"><span>MOBILE CHARGER</span><input type="checkbox" data-chk="mobile_charger" /></label>
+              <label class="chk-item"><span>SPARE WHEEL</span><input type="checkbox" data-chk="spare_wheel" /></label>
+            </div>
+          </div>
+
+          <div class="jc-obs-fuel">
+            <label for="jcOtherObs" class="obs-title">OTHER OBSERVATIONS</label>
+            <textarea id="jcOtherObs" rows="2"></textarea>
+            <div class="fuel-row">
+              <span>FUEL LEVEL</span>
+              <div class="fuel-gauge-wrap">
+                <select id="jcFuelLevel" aria-label="Fuel Level">
+                  <option value=""></option>
+                  <option value="E">E</option>
+                  <option value="1/4">1/4</option>
+                  <option value="1/2">1/2</option>
+                  <option value="3/4">3/4</option>
+                  <option value="F">F</option>
+                </select>
+                <svg viewBox="0 0 34 32" class="fuel-svg" aria-hidden="true">
+                  <text x="2" y="10" font-size="8" font-weight="700" font-family="Arial">F</text>
+                  <text x="2" y="29" font-size="8" font-weight="700" font-family="Arial">E</text>
+                  <path d="M10 7 A11 11 0 0 1 10 26" fill="none" stroke="#111" stroke-width="1.2" />
+                  <circle cx="24" cy="17" r="2" fill="#111" />
+                  <line id="fuelNeedle" x1="24" y1="17" x2="12" y2="17" stroke="#111" stroke-width="1.2" />
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="jc-section-heading">SERVICES SELECTED</div>
+
+        <div class="jc-box jc-services-grid">
+          <div class="srv-cell">
+            <label class="srv-cell-label"><input type="checkbox" data-srv="tyre_fitment" /><span>TYRE FITMENT</span></label>
+            <select class="srv-qty-select" data-srv-qty="tyre_fitment" aria-label="Tyre Fitment count">
+              <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option>
+            </select>
+          </div>
+          <div class="srv-cell">
+            <label class="srv-cell-label"><input type="checkbox" data-srv="wheel_balancing" /><span>WHEEL BALANCING</span></label>
+            <select class="srv-qty-select" data-srv-qty="wheel_balancing" aria-label="Wheel Balancing count">
+              <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option>
+            </select>
+          </div>
+          <div class="srv-cell">
+            <label class="srv-cell-label"><input type="checkbox" data-srv="nitrogenising" /><span>NITROGENISING</span></label>
+            <select class="srv-qty-select" data-srv-qty="nitrogenising" aria-label="Nitrogenising count">
+              <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option>
+            </select>
+          </div>
+          <div class="srv-cell">
+            <label class="srv-cell-label"><input type="checkbox" data-srv="tubeless_repair" /><span>TUBELESS REPAIR</span></label>
+            <select class="srv-qty-select" data-srv-qty="tubeless_repair" aria-label="Tubeless Repair count">
+              <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option>
+            </select>
+          </div>
+          <div class="srv-cell">
+            <label class="srv-cell-label"><input type="checkbox" data-srv="wheel_alignment" /><span>WHEEL ALIGNMENT</span></label>
+            <select class="srv-qty-select" data-srv-qty="wheel_alignment" aria-label="Wheel Alignment count">
+              <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option>
+            </select>
+          </div>
+          <div class="srv-cell">
+            <label class="srv-cell-label"><input type="checkbox" data-srv="ac_recovery_recharge" /><span>A/C. RECOVERY &amp; RECHARGE</span></label>
+            <select class="srv-qty-select" data-srv-qty="ac_recovery_recharge" aria-label="A/C Recovery & Recharge count">
+              <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="jc-sig-row">
+          <span>FOR TERMS &amp; CONDITIONS SEE OVERLEAF</span>
+          <span>(CUSTOMER SIGNATURE)</span>
+        </div>
+
+        <div class="jc-tear-line"></div>
+        <div class="jc-internal-heading">INTERNAL USE ONLY</div>
+
+        <!-- TYRE DETAILS TABLE -->
+        <table class="jc-table">
+          <thead>
+            <tr>
+              <th class="col-label">TYRE DETAILS</th>
+              <th class="maroon-th" colspan="2">L/F</th>
+              <th class="maroon-th" colspan="2">R/F</th>
+              <th class="maroon-th" colspan="2">L/R</th>
+              <th class="maroon-th" colspan="2">R/R</th>
+              <th class="maroon-th" colspan="2">STP</th>
+            </tr>
+          </thead>
+          <tbody id="tyreDetailsBody">
+            <tr data-td-row="make"><td>MAKE **</td><td colspan="2"><input data-td="lf" /></td><td colspan="2"><input data-td="rf" /></td><td colspan="2"><input data-td="lr" /></td><td colspan="2"><input data-td="rr" /></td><td colspan="2"><input data-td="stp" /></td></tr>
+            <tr data-td-row="model"><td>MODEL / PATTERN</td><td colspan="2"><input data-td="lf" /></td><td colspan="2"><input data-td="rf" /></td><td colspan="2"><input data-td="lr" /></td><td colspan="2"><input data-td="rr" /></td><td colspan="2"><input data-td="stp" /></td></tr>
+            <tr data-td-row="size"><td>SIZE</td><td colspan="2"><input data-td="lf" /></td><td colspan="2"><input data-td="rf" /></td><td colspan="2"><input data-td="lr" /></td><td colspan="2"><input data-td="rr" /></td><td colspan="2"><input data-td="stp" /></td></tr>
+            <tr data-td-row="sl_no"><td>SL.No.</td><td colspan="2"><input data-td="lf" /></td><td colspan="2"><input data-td="rf" /></td><td colspan="2"><input data-td="lr" /></td><td colspan="2"><input data-td="rr" /></td><td colspan="2"><input data-td="stp" /></td></tr>
+            <tr data-td-row="skid_depth"><td>SKID DEPTH (mm)</td><td colspan="2"><input data-td="lf" /></td><td colspan="2"><input data-td="rf" /></td><td colspan="2"><input data-td="lr" /></td><td colspan="2"><input data-td="rr" /></td><td colspan="2"><input data-td="stp" /></td></tr>
+            <tr data-td-row="inner_wear"><td>INNER SHOULDER WEAR (Y/N)</td><td colspan="2"><input data-td="lf" /></td><td colspan="2"><input data-td="rf" /></td><td colspan="2"><input data-td="lr" /></td><td colspan="2"><input data-td="rr" /></td><td colspan="2"><input data-td="stp" /></td></tr>
+            <tr data-td-row="outer_wear"><td>OUTER SHOULDER WEAR (Y/N)</td><td colspan="2"><input data-td="lf" /></td><td colspan="2"><input data-td="rf" /></td><td colspan="2"><input data-td="lr" /></td><td colspan="2"><input data-td="rr" /></td><td colspan="2"><input data-td="stp" /></td></tr>
+            <tr data-td-row="uneven_wear"><td>UNEVEN WEAR (Y/N)</td><td colspan="2"><input data-td="lf" /></td><td colspan="2"><input data-td="rf" /></td><td colspan="2"><input data-td="lr" /></td><td colspan="2"><input data-td="rr" /></td><td colspan="2"><input data-td="stp" /></td></tr>
+            <tr data-td-row="air_pressure">
+              <td>AIR PRESSURE (PSI)<br /><span class="sub-th">INITIAL/RECOMMENDED</span></td>
+              <td><input data-td="lf_init" /></td><td><input data-td="lf_rec" /></td>
+              <td><input data-td="rf_init" /></td><td><input data-td="rf_rec" /></td>
+              <td><input data-td="lr_init" /></td><td><input data-td="lr_rec" /></td>
+              <td><input data-td="rr_init" /></td><td><input data-td="rr_rec" /></td>
+              <td><input data-td="stp_init" /></td><td><input data-td="stp_rec" /></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="jc-footnote">** when writing make of tyre, mention (N) by the side in the corresponding boxes if new tyre is fitted</div>
+
+        <!-- WHEEL BALANCING TABLE (exact 2-row merged left label) -->
+        <table class="jc-table jc-wb-table">
+          <tbody>
+            <tr>
+              <th rowspan="2" class="col-label wb-label-cell">WHEEL BALANCING<br /><span class="sub-th">(WEIGHTS USEN IN GRAMS)</span></th>
+              <th class="maroon-th">L/F</th>
+              <th class="maroon-th">R/F</th>
+              <th class="maroon-th">L/R</th>
+              <th class="maroon-th">R/R</th>
+              <th class="maroon-th">STP</th>
+            </tr>
+            <tr id="wheelBalancingRow">
+              <td><input data-wb="lf" /></td>
+              <td><input data-wb="rf" /></td>
+              <td><input data-wb="lr" /></td>
+              <td><input data-wb="rr" /></td>
+              <td><input data-wb="stp" /></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- WHEEL ALIGNMENT TABLE -->
+        <div class="jc-wa-heading">WHEEL ALIGNMENT</div>
+        <table class="jc-table jc-wa-table">
+          <thead>
+            <tr>
+              <th rowspan="3" class="wa-details-col">DETAILS</th>
+              <th colspan="4">FRONT AXLE</th>
+              <th colspan="4">REAR AXLE</th>
+            </tr>
+            <tr>
+              <th colspan="2" class="maroon-th">EXISTING READING</th>
+              <th colspan="2" class="maroon-th">CORRECTED READING</th>
+              <th colspan="2" class="maroon-th">EXISTING READING</th>
+              <th colspan="2" class="maroon-th">CORRECTED READING</th>
+            </tr>
+            <tr>
+              <th class="maroon-th">LF</th>
+              <th class="maroon-th">RF</th>
+              <th class="maroon-th">LF</th>
+              <th class="maroon-th">RF</th>
+              <th class="maroon-th">LR</th>
+              <th class="maroon-th">RR</th>
+              <th class="maroon-th">LR</th>
+              <th class="maroon-th">RR</th>
+            </tr>
+          </thead>
+          <tbody id="wheelAlignmentBody">
+            <tr data-wa-row="caster">
+              <td>CASTER</td>
+              <td><input data-wa="f_ex_lf" /></td><td><input data-wa="f_ex_rf" /></td>
+              <td><input data-wa="f_co_lf" /></td><td><input data-wa="f_co_rf" /></td>
+              <td><input data-wa="r_ex_lr" /></td><td><input data-wa="r_ex_rr" /></td>
+              <td><input data-wa="r_co_lr" /></td><td><input data-wa="r_co_rr" /></td>
+            </tr>
+            <tr data-wa-row="camber">
+              <td>CAMBER</td>
+              <td><input data-wa="f_ex_lf" /></td><td><input data-wa="f_ex_rf" /></td>
+              <td><input data-wa="f_co_lf" /></td><td><input data-wa="f_co_rf" /></td>
+              <td><input data-wa="r_ex_lr" /></td><td><input data-wa="r_ex_rr" /></td>
+              <td><input data-wa="r_co_lr" /></td><td><input data-wa="r_co_rr" /></td>
+            </tr>
+            <tr data-wa-row="toe">
+              <td>TOE</td>
+              <td><input data-wa="f_ex_lf" /></td><td><input data-wa="f_ex_rf" /></td>
+              <td><input data-wa="f_co_lf" /></td><td><input data-wa="f_co_rf" /></td>
+              <td><input data-wa="r_ex_lr" /></td><td><input data-wa="r_ex_rr" /></td>
+              <td><input data-wa="r_co_lr" /></td><td><input data-wa="r_co_rr" /></td>
+            </tr>
+            <tr class="wa-bottom-row">
+              <td class="wa-mini-lbl">TYRE<br />FITMENT</td>
+              <td colspan="2" class="wa-mini-lbl">A/C RECOVERY<br />&amp; RECHARGE</td>
+              <td colspan="6" rowspan="2" class="wa-remarks-cell">
+                <div class="wa-remarks-wrap">
+                  <span>REMARKS</span>
+                  <textarea id="jcRemarks" rows="2"></textarea>
+                </div>
+              </td>
+            </tr>
+            <tr class="wa-bottom-row">
+              <td class="wa-mini-lbl">TUBELESS<br />REPAIR</td>
+              <td colspan="2" class="wa-mini-lbl">INTROGENISING<br />NEW FILL/TOP UP</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="jc-footer-sigs">
+          <div class="jc-tech-field">
+            <label for="jcTechName">TECHNICIAN NAME</label>
+            <input id="jcTechName" type="text" />
+          </div>
+          <div class="jc-cust-sig-bottom">CUSTOMER SIGNATURE</div>
+        </div>
+      </section>
+
+      <div class="jc-bottom-save-bar no-print">
+        <span id="jcSaveStatusText" class="status-text">New unsaved job card — fills into Today's EOD list when saved.</span>
+        <div class="toolbar-group">
+          <button id="btnNewCardBottom" class="btn" type="button">New / Clear</button>
+          <button id="btnSaveCardBottom" class="btn btn-primary" type="button">Save Job Card</button>
+          <button id="btnPrintCardBottom" class="btn" type="button">Print Job Card</button>
+        </div>
+      </div>
+      </div>
+
+      <!-- RIGHT: SIDE TABLE (PREVIOUS VISITS FROM BOTH SHEETS) -->
+      <aside class="side-panel no-print">
+        <div class="panel-header">
+          <h2>Customer Visit History</h2>
+          <p class="muted">Enter phone number in CONTACT No. or search below.</p>
+        </div>
+
+        <div class="search-row">
+          <input id="sidePhoneInput" type="text" inputmode="numeric" placeholder="Phone number (e.g. 9000463344)" />
+          <button id="btnSideSearch" class="btn btn-primary" type="button">Search</button>
+        </div>
+
+        <div id="sideLookupStatus" class="side-status muted">Waiting for phone number.</div>
+
+        <div id="vehicleOptionsBox" class="vehicle-options hidden">
+          <div class="sub-label">1. Select Vehicle</div>
+          <div id="vehicleOptionsList" class="vehicle-list"></div>
+        </div>
+
+        <div id="visitsHistoryBox" class="hidden">
+          <div id="visitsHistoryTitle" class="sub-label">2. Visit History for Selected Vehicle</div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Date</th>
+                  <th>Vehicle</th>
+                  <th>Regn No.</th>
+                  <th>J.No</th>
+                  <th>KMS</th>
+                  <th>Tyres</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="visitsTableBody">
+                <tr><td colspan="8" class="empty-cell">Select a vehicle above to view visits.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="sideCreateNewBox" class="side-create-new hidden">
+          <div id="sideCreateNewPrompt" class="muted"></div>
+          <button id="btnSideCreateNew" class="btn btn-primary btn-block-sm" type="button">Create New</button>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- TAB 2: EOD UPDATE -->
+  <main id="tab-eod" class="tab-panel no-print">
+    <div class="eod-layout">
+      <!-- MAIN COMPONENT: TODAY'S DAILY JOB CARDS LIST -->
+      <section class="card eod-daily-card">
+        <div class="eod-daily-header">
+          <div>
+            <h2>Daily Job Cards &amp; Listings <span id="eodDailyCount" class="badge">0</span></h2>
+            <p class="muted">Shows all saved job cards and Excel listings for the selected date. Click any row to update Job ID, Odometer, and No. of Tyres.</p>
+          </div>
+          <div class="eod-daily-controls">
+            <label class="toolbar-field">
+              <span>Date:</span>
+              <input id="eodListDate" type="date" class="input-date-sm" />
+            </label>
+            <button id="btnEodToday" class="btn btn-xs" type="button">Today</button>
+            <div class="eod-filter-pills">
+              <button type="button" class="btn btn-xs eod-filter-btn active" data-eod-filter="ALL">All</button>
+              <button type="button" class="btn btn-xs eod-filter-btn" data-eod-filter="OPEN">Pending</button>
+              <button type="button" class="btn btn-xs eod-filter-btn" data-eod-filter="COMPLETED">Excel Updated</button>
+            </div>
+            <input id="eodListSearch" type="text" class="input-search-sm" placeholder="Filter name / phone / regn..." />
+            <button id="btnRefreshOpen" class="btn btn-sm" type="button">Refresh</button>
+          </div>
+        </div>
+
+        <div class="table-wrap eod-daily-table-wrap">
+          <table class="data-table eod-daily-table">
+            <thead>
+              <tr>
+                <th style="width:9%;">Sr. / Visit</th>
+                <th style="width:17%;">Customer &amp; Area</th>
+                <th style="width:16%;">Vehicle</th>
+                <th style="width:8%;">Job ID</th>
+                <th style="width:13%;">Odometer</th>
+                <th style="width:13%;">Current Tyre</th>
+                <th style="width:14%;">New Tyre Fitment</th>
+                <th style="width:10%;">Status</th>
+              </tr>
+            </thead>
+            <tbody id="eodDailyTableBody">
+              <tr><td colspan="8" class="empty-cell">No job cards saved for this date yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SIDE DRAWER / PANEL: 3-COLUMN EOD UPDATE & EXCEL SYNC -->
+      <aside class="card eod-update-panel">
+        <div class="panel-header">
+          <h3>Update &amp; Sync to Excel</h3>
+          <span id="eodLoadStatus" class="muted"></span>
+        </div>
+
+        <div id="eodEmptyState" class="eod-empty-state">
+          Click any row in <strong>Daily Job Cards &amp; Listings</strong> above to update <strong>Job ID</strong>, <strong>Odometer</strong>, <strong>Tyre Details</strong>, and sync to Excel.
+        </div>
+
+        <div id="eodEditorBody" class="hidden">
+          <div id="eodSelectedSummary" class="eod-selected-summary"></div>
+
+          <!-- PRIMARY EOD FIELDS -->
+          <div class="eod-primary-strip">
+            <div class="field">
+              <div class="label-with-action">
+                <label for="eodJno">Job ID (J.No) <span class="req-star">*</span></label>
+                <button id="btnSuggestJno" type="button" class="link-btn">Use Next</button>
+              </div>
+              <input id="eodJno" type="text" value="2-" placeholder="e.g. 2-2155" autocomplete="off" />
+            </div>
+
+            <div class="field">
+              <label for="eodOdometer">Current Odometer (KMS) <span id="eodLastKmsHint" class="hint-inline"></span></label>
+              <input id="eodOdometer" type="text" inputmode="numeric" placeholder="Current KMS" autocomplete="off" />
+            </div>
+          </div>
+
+          <!-- CUSTOMER & VEHICLE DETAILS (OPEN SECTION) -->
+          <div class="eod-subcard eod-cust-card">
+            <div class="eod-subcard-title">Customer &amp; Vehicle Details</div>
+            <div class="eod-grid-compact">
+              <div class="field">
+                <label for="eodDate">Date of Visit</label>
+                <input id="eodDate" type="date" />
+              </div>
+              <div class="field">
+                <label for="eodVehPurchaseDate">Vehicle Purchase Date</label>
+                <input id="eodVehPurchaseDate" type="date" />
+              </div>
+              <div class="field">
+                <label for="eodName">Customer Name</label>
+                <input id="eodName" type="text" />
+              </div>
+              <div class="field">
+                <label for="eodMobile">Mobile Number</label>
+                <input id="eodMobile" type="text" inputmode="numeric" />
+              </div>
+              <div class="field">
+                <label for="eodCompany">Make</label>
+                <input id="eodCompany" type="text" class="uppercase-input" placeholder="e.g. MARUTI" />
+              </div>
+              <div class="field">
+                <label for="eodVehicle">Vehicle Model</label>
+                <input id="eodVehicle" type="text" class="uppercase-input" placeholder="e.g. SWIFT" />
+              </div>
+              <div class="field">
+                <label for="eodRegnNo">Registration Number</label>
+                <input id="eodRegnNo" type="text" class="uppercase-input" />
+              </div>
+              <div class="field">
+                <label for="eodAddress">Area</label>
+                <input id="eodAddress" type="text" />
+              </div>
+            </div>
+          </div>
+
+          <!-- LEFT: CURRENT TYRE DETAILS | RIGHT: NEW TYRE FITMENT -->
+          <div class="eod-sections-grid">
+            <div class="eod-subcard">
+              <div class="eod-subcard-title">Current Tyre Details</div>
+              <div class="eod-grid-2">
+                <div class="field">
+                  <label for="eodCurTyreSize">Tyre Size</label>
+                  <input id="eodCurTyreSize" type="text" class="uppercase-input" placeholder="e.g. 165/80R14" />
+                </div>
+                <div class="field">
+                  <label for="eodCurBrand">Current Fitted Brand</label>
+                  <input id="eodCurBrand" type="text" class="uppercase-input" placeholder="e.g. MRF ZLX" />
+                </div>
+                <div class="field">
+                  <label for="eodCurFitDate">Date of Fitment</label>
+                  <input id="eodCurFitDate" type="date" />
+                </div>
+                <div class="field">
+                  <label for="eodOdoAtFitment">Odometer at Fitment</label>
+                  <input id="eodOdoAtFitment" type="text" inputmode="numeric" placeholder="e.g. 0" />
+                </div>
+                <div class="field col-span-2">
+                  <label for="eodKmsCovered">Kms Covered (Auto)</label>
+                  <input id="eodKmsCovered" type="text" readonly placeholder="Current Odometer - Odo at Fitment" />
+                </div>
+              </div>
+            </div>
+
+            <div class="eod-subcard">
+              <div class="eod-subcard-title">New Tyre Fitment</div>
+              <div class="eod-grid-2">
+                <div class="field">
+                  <label for="eodNewFitDate">Date of Fitment</label>
+                  <input id="eodNewFitDate" type="date" />
+                </div>
+                <div class="field">
+                  <label for="eodTyres">No. of Tyres</label>
+                  <input id="eodTyres" type="text" placeholder="e.g. 2, 4, SP1" autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label for="eodNewTyreSize">Tyre Size</label>
+                  <input id="eodNewTyreSize" type="text" class="uppercase-input" placeholder="e.g. 165/80R14" />
+                </div>
+                <div class="field">
+                  <label for="eodNewBrand">Brand Fitted</label>
+                  <input id="eodNewBrand" type="text" class="uppercase-input" placeholder="e.g. MRF ET" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SAVE & UPDATE EXCEL + DELETE AT THE END -->
+          <div class="eod-footer-actions">
+            <button id="btnEodSubmit" class="btn btn-primary" type="button">Save &amp; Update Excel</button>
+            <button id="btnEodDelete" class="btn btn-danger" type="button">Delete</button>
+          </div>
+          <div id="eodResultBanner" class="result-banner hidden"></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- TAB 3: SAVED CARDS -->
+  <main id="tab-history" class="tab-panel no-print">
+    <section class="card">
+      <div class="toolbar">
+        <div class="toolbar-group">
+          <button class="btn btn-sm filter-btn active" data-filter="ALL" type="button">All</button>
+          <button class="btn btn-sm filter-btn" data-filter="OPEN" type="button">Open</button>
+          <button class="btn btn-sm filter-btn" data-filter="COMPLETED" type="button">Completed</button>
+        </div>
+        <button id="btnRefreshHistory" class="btn btn-sm" type="button">Refresh</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>J.No</th>
+              <th>Date</th>
+              <th>In / Out</th>
+              <th>Customer</th>
+              <th>Contact No.</th>
+              <th>Vehicle</th>
+              <th>Regn No.</th>
+              <th>KMS</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="historyTableBody">
+            <tr><td colspan="10" class="empty-cell">No saved job cards yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=20261215_01"></script>
+</body>
+</html>

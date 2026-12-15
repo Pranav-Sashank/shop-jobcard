@@ -1,0 +1,19 @@
+# Python bytecode & environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Runtime database, sync cache, backups, and logs (store-local)
+shop.db
+shop.db-*
+gsheet_cache.json
+gsheet_cache*.json
+*.tmp.json
+backups/
+*.log
+
+# Spreadsheets / customer workbooks (kept outside Git)
+*.xlsx
+*.xlsm

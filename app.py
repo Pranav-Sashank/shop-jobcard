@@ -1,0 +1,702 @@
+"""FastAPI backend for Lakshmi Sahasra Tyre Zone Job Card & EOD app."""
+
+from __future__ import annotations
+
+import datetime as dt
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from db import ShopDatabase
+from excel_service import BaseSheetService, ExcelService, normalize_phone
+from export_service import generate_jobcard_excel, generate_jobcard_pdf
+from sheets_service import GoogleSheetService
+
+BASE_DIR = Path(__file__).resolve().parent
+DEFAULT_EXCEL_PATH = BASE_DIR / "PCR_CUSTOMER_LIST_MERGED_SORTED.xlsx"
+APPS_SCRIPT_PATH = BASE_DIR / "google_sheets_apps_script.gs"
+DB_PATH = BASE_DIR / "shop.db"
+STATIC_DIR = BASE_DIR / "static"
+
+db = ShopDatabase(DB_PATH)
+excel = ExcelService(DEFAULT_EXCEL_PATH, backup_dir=BASE_DIR / "backups")
+gsheet = GoogleSheetService(
+    db.get_setting("gsheet_url"),
+    db.get_setting("gsheet_token"),
+    cache_path=BASE_DIR / "gsheet_cache.json",
+    outbox_db=db,
+)
+
+
+def is_gsheet_mode() -> bool:
+    return bool(db.get_setting("gsheet_url").strip())
+
+
+def get_data_source() -> BaseSheetService:
+    if is_gsheet_mode():
+        return gsheet
+    return excel
+
+app = FastAPI(title="Lakshmi Sahasra Tyre Zone - Job Card")
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.middleware("http")
+async def disable_static_cache(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+
+class JobCardPayload(BaseModel):
+    id: int | None = None
+    j_no: str = ""
+    date_iso: str = ""
+    time_in: str = ""
+    time_out: str = ""
+    name: str = ""
+    address: str = ""
+    email: str = ""
+    mobile: str = ""
+    vehicle_make_model: str = ""
+    company: str = ""
+    vehicle: str = ""
+    regn_no: str = ""
+    odometer_reading: str = ""
+    avg_kms_day: str = ""
+    tyres: str = ""
+    vehicle_purchase_date: str = ""
+    current_tyre_size: str = ""
+    current_fitted_brand: str = ""
+    current_fitment_date: str = ""
+    odometer_at_fitment: str = ""
+    kms_covered: str = ""
+    new_fitment_date: str = ""
+    new_tyre_size: str = ""
+    new_brand_fitted: str = ""
+    fuel_level: str = ""
+    other_observations: str = ""
+    checklist: dict[str, Any] = Field(default_factory=dict)
+    services: dict[str, Any] = Field(default_factory=dict)
+    internal: dict[str, Any] = Field(default_factory=dict)
+    status: str = "OPEN"
+    sync_excel: bool = False
+
+
+class EodPayload(BaseModel):
+    id: int | None = None
+    excel_row: int | None = None
+    j_no: str = ""
+    date_iso: str = ""
+    time_in: str = ""
+    time_out: str = ""
+    name: str = ""
+    address: str = ""
+    email: str = ""
+    mobile: str = ""
+    vehicle_make_model: str = ""
+    company: str = ""
+    vehicle: str = ""
+    regn_no: str = ""
+    odometer_reading: str = ""
+    avg_kms_day: str = ""
+    tyres: str = ""
+    vehicle_purchase_date: str = ""
+    current_tyre_size: str = ""
+    current_fitted_brand: str = ""
+    current_fitment_date: str = ""
+    odometer_at_fitment: str = ""
+    kms_covered: str = ""
+    new_fitment_date: str = ""
+    new_tyre_size: str = ""
+    new_brand_fitted: str = ""
+    services: dict[str, Any] = Field(default_factory=dict)
+    technician_name: str = ""
+    remarks: str = ""
+
+
+class DeleteExcelPayload(BaseModel):
+    row_num: int
+    sheet: str = "Sheet1"
+    regn_no: str = ""
+    j_no: str = ""
+    date_iso: str = ""
+    card_id: int | None = None
+
+
+class GsheetConfigPayload(BaseModel):
+    webapp_url: str = ""
+    token: str = ""
+
+
+@app.get("/")
+def serve_index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/download/start-app")
+def download_start_app() -> Response:
+    bat_path = BASE_DIR / "start_app.bat"
+    if not bat_path.exists():
+        raise HTTPException(status_code=404, detail="start_app.bat not found")
+    return Response(
+        content=bat_path.read_bytes(),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": 'attachment; filename="start_app.bat"'},
+    )
+
+
+@app.get("/api/download/workbook")
+def download_workbook() -> FileResponse:
+    if not excel.excel_path.exists():
+        raise HTTPException(status_code=404, detail="Excel workbook not found")
+    return FileResponse(
+        path=excel.excel_path,
+        filename=excel.excel_path.name,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@app.get("/api/gsheet/config")
+def get_gsheet_config() -> dict[str, Any]:
+    url = db.get_setting("gsheet_url").strip()
+    token = db.get_setting("gsheet_token").strip()
+    return {
+        "connected": bool(url),
+        "webapp_url": url,
+        "has_token": bool(token),
+        "sheet_name": gsheet.sheet_name if url else "",
+        "sheet_url": gsheet.sheet_url if url else "",
+        "last_sync_iso": gsheet.last_sync_iso if url else "",
+    }
+
+
+@app.get("/api/gsheet/script")
+def get_gsheet_script() -> dict[str, str]:
+    if not APPS_SCRIPT_PATH.exists():
+        raise HTTPException(status_code=404, detail="Apps Script file not found")
+    return {"script": APPS_SCRIPT_PATH.read_text(encoding="utf-8")}
+
+
+@app.post("/api/gsheet/config")
+def save_gsheet_config(payload: GsheetConfigPayload) -> dict[str, Any]:
+    url = payload.webapp_url.strip()
+    token = payload.token.strip()
+    if not url:
+        db.set_setting("gsheet_url", "")
+        db.set_setting("gsheet_token", "")
+        gsheet.configure("", "")
+        return {"ok": True, "connected": False, "message": "Switched back to local Excel file."}
+
+    if not url.startswith("https://"):
+        raise HTTPException(status_code=400, detail="Web App URL must start with https://")
+
+    test_client = GoogleSheetService(url, token)
+    try:
+        info = test_client.sync_now()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not connect to Google Sheet: {exc}") from exc
+
+    db.set_setting("gsheet_url", url)
+    db.set_setting("gsheet_token", token)
+    gsheet.adopt_synced_state(test_client)
+
+    return {
+        "ok": True,
+        "connected": True,
+        "message": f"Connected to Google Sheet '{gsheet.sheet_name}' ({info['total_visits']} visits).",
+        **info,
+    }
+
+
+@app.post("/api/gsheet/sync")
+def sync_gsheet_now() -> dict[str, Any]:
+    try:
+        if is_gsheet_mode():
+            info = gsheet.sync_now()
+            return {"ok": True, "source_mode": "gsheet", **info}
+        excel._ensure_loaded(force=True)
+        return {"ok": True, "source_mode": "excel", **excel.get_status()}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Sync failed: {exc}") from exc
+
+
+def _resolve_next_j_no(sheet_status: dict[str, Any]) -> str:
+    candidate = str(sheet_status.get("suggested_next_j_no") or "1")
+    prefix, sep, number = candidate.rpartition("-")
+    while db.get_jobcard_by_jno(candidate):
+        number = str(int(number or 0) + 1)
+        candidate = prefix + sep + number
+    return candidate
+
+
+def _fetch_live_sheet_status(force: bool = False) -> tuple[dict[str, Any], bool]:
+    ds = get_data_source()
+    gs_mode = is_gsheet_mode()
+    if force:
+        if gs_mode:
+            sheet_status = gsheet.sync_now()
+        else:
+            sheet_status = ds.get_status(force=True)
+    else:
+        sheet_status = ds.get_status()
+    return sheet_status, gs_mode
+
+
+@app.get("/api/status")
+def get_status(refresh: bool = False) -> dict[str, Any]:
+    ds = get_data_source()
+    gs_mode = is_gsheet_mode()
+    try:
+        sheet_status, gs_mode = _fetch_live_sheet_status(force=refresh)
+    except Exception as exc:
+        sheet_status = {
+            "excel_path": ds._source_label() or str(excel.excel_path),
+            "error": str(exc),
+            "total_visits": 0,
+            "unique_phones": 0,
+            "last_j_no": 0,
+            "suggested_next_j_no": "1",
+        }
+    counts = db.get_counts()
+    sheet_status["suggested_next_j_no"] = _resolve_next_j_no(sheet_status)
+    sheet_status["source_mode"] = "gsheet" if gs_mode else "excel"
+    sheet_status["gsheet_connected"] = gs_mode
+    sheet_status["sheet_url"] = gsheet.sheet_url if gs_mode else ""
+    sheet_status["last_sync_iso"] = gsheet.last_sync_iso if gs_mode else ""
+    sheet_status["outbox_pending"] = gsheet.get_pending_outbox_count() if gs_mode else 0
+    return {**sheet_status, **counts}
+
+
+@app.get("/api/next-jno")
+def get_next_j_no() -> dict[str, Any]:
+    """Fetch the latest next Job ID directly from the live sheet."""
+    try:
+        sheet_status, gs_mode = _fetch_live_sheet_status(force=True)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not fetch latest sheet data: {exc}") from exc
+
+    next_j_no = _resolve_next_j_no(sheet_status)
+    return {
+        "ok": True,
+        "next_j_no": next_j_no,
+        "last_j_no": sheet_status.get("last_j_no", ""),
+        "source_mode": "gsheet" if gs_mode else "excel",
+        "total_visits": sheet_status.get("total_visits", 0),
+        "last_sync_iso": gsheet.last_sync_iso if gs_mode else "",
+    }
+
+
+def _compute_kms_covered(current_odo: str, fitment_odo: str) -> str:
+    try:
+        cur = float(str(current_odo or "").strip())
+        fit = float(str(fitment_odo or "").strip())
+        diff = cur - fit
+        return str(int(diff) if diff.is_integer() else diff)
+    except (TypeError, ValueError):
+        return ""
+
+
+def _excel_visit_to_jobcard(xl: dict[str, Any], fallback_jno: str = "") -> dict[str, Any]:
+    company = xl.get("company", "")
+    vehicle = xl.get("vehicle", "")
+    mobile = xl.get("mobile", "")
+    email = db.get_customer_email(mobile) if mobile else ""
+    return {
+        "id": None,
+        "j_no": xl.get("j_no") or fallback_jno,
+        "date_iso": xl.get("date_iso") or dt.date.today().isoformat(),
+        "time_in": "",
+        "time_out": "",
+        "name": xl.get("name", ""),
+        "address": xl.get("area", ""),
+        "email": email,
+        "mobile": mobile,
+        "vehicle_make_model": xl.get("vehicle_full", ""),
+        "company": company,
+        "vehicle": vehicle,
+        "regn_no": xl.get("regn_no", ""),
+        "odometer_reading": str(xl["kms"]) if xl.get("kms") is not None else "",
+        "avg_kms_day": "",
+        "tyres": xl.get("tyres", ""),
+        "vehicle_purchase_date": xl.get("vehicle_purchase_date", ""),
+        "current_tyre_size": xl.get("current_tyre_size", ""),
+        "current_fitted_brand": xl.get("current_fitted_brand", ""),
+        "current_fitment_date": xl.get("current_fitment_date", ""),
+        "odometer_at_fitment": str(xl["odometer_at_fitment"]) if xl.get("odometer_at_fitment") is not None else "",
+        "kms_covered": str(xl["kms_covered"]) if xl.get("kms_covered") is not None else "",
+        "new_fitment_date": xl.get("new_fitment_date", ""),
+        "new_tyre_size": xl.get("new_tyre_size", ""),
+        "new_brand_fitted": xl.get("new_brand_fitted", ""),
+        "fuel_level": "",
+        "other_observations": "",
+        "checklist": {},
+        "services": {},
+        "internal": {},
+        "status": "COMPLETED",
+        "excel_row": xl.get("row_num"),
+        "sr_no": xl.get("sr_no", ""),
+        "sheet": xl.get("sheet", ""),
+        "source": "excel",
+    }
+
+
+def _find_last_visit(mobile: str, exclude_j_no: str = "") -> dict[str, Any] | None:
+    if not mobile:
+        return None
+    try:
+        phone_res = get_data_source().lookup_phone(mobile)
+    except Exception:
+        return None
+    for v in phone_res.get("visits", []):
+        if not exclude_j_no or str(v.get("j_no")) != exclude_j_no:
+            return v
+    return None
+
+
+@app.get("/api/lookup/phone")
+def lookup_phone(q: str = Query(..., min_length=1)) -> dict[str, Any]:
+    norm = normalize_phone(q)
+    if not norm:
+        return {"phone": "", "email": "", "visits": [], "vehicles": []}
+
+    result = get_data_source().lookup_phone(norm)
+    saved_email = db.get_customer_email(norm)
+    local_cards = db.get_jobcards_by_mobile(norm)
+    if not saved_email:
+        for card in local_cards:
+            if card.get("email"):
+                saved_email = card["email"]
+                break
+
+    result["email"] = saved_email
+    result["open_cards"] = [c for c in local_cards if c.get("status") == "OPEN"]
+    return result
+
+
+@app.get("/api/lookup/jobcard")
+def lookup_jobcard(j_no: str = Query(..., min_length=1)) -> dict[str, Any]:
+    key = j_no.strip()
+    local = db.get_jobcard_by_jno(key)
+    xl = None
+    try:
+        xl = get_data_source().lookup_j_no(key)
+    except Exception:
+        xl = None
+
+    if not local and not xl:
+        return {"found": False, "j_no": key, "source": None, "jobcard": None}
+
+    if local:
+        last_visit = _find_last_visit(local.get("mobile", ""), exclude_j_no=key)
+        return {
+            "found": True,
+            "j_no": key,
+            "source": "app_and_excel" if xl else "app",
+            "jobcard": local,
+            "last_visit": last_visit,
+        }
+
+    # Build jobcard shape from Excel row
+    return {
+        "found": True,
+        "j_no": key,
+        "source": "excel",
+        "jobcard": _excel_visit_to_jobcard(xl, fallback_jno=key),
+        "last_visit": None,
+    }
+
+
+@app.get("/api/jobcards")
+def list_jobcards(
+    status: str = "ALL",
+    date_iso: str = "",
+    include_excel: bool = True,
+    refresh: bool = False,
+    limit: int = 500,
+) -> dict[str, Any]:
+    if refresh:
+        try:
+            _fetch_live_sheet_status(force=True)
+        except Exception:
+            pass
+    db_items = db.list_jobcards(status=status, date_iso=date_iso, limit=limit)
+    for item in db_items:
+        item["source"] = "app_and_excel" if item.get("excel_row") else "app"
+
+    items = list(db_items)
+    if date_iso.strip() and include_excel and status.upper() in ("ALL", "COMPLETED"):
+        try:
+            xl_visits = get_data_source().lookup_date(date_iso)
+        except Exception:
+            xl_visits = []
+
+        seen_jnos = {
+            str(c.get("j_no") or "").strip()
+            for c in db_items
+            if str(c.get("j_no") or "").strip()
+        }
+        seen_regns = {
+            (str(c.get("regn_no") or "").strip().upper(), str(c.get("mobile") or "").strip())
+            for c in db_items
+            if str(c.get("regn_no") or "").strip()
+        }
+
+        for v in xl_visits:
+            vj = str(v.get("j_no") or "").strip()
+            vr = str(v.get("regn_no") or "").strip().upper()
+            vm = str(v.get("mobile") or "").strip()
+            if vj and vj in seen_jnos:
+                continue
+            if vr and (vr, vm) in seen_regns:
+                continue
+            items.append(_excel_visit_to_jobcard(v))
+
+    return {"items": items}
+
+
+@app.get("/api/jobcards/{card_id}")
+def get_jobcard(card_id: int) -> dict[str, Any]:
+    card = db.get_jobcard_by_id(card_id)
+    if not card:
+        raise HTTPException(status_code=404, detail="Job card not found")
+    last_visit = _find_last_visit(card.get("mobile", ""), exclude_j_no=card.get("j_no", ""))
+    return {"found": True, "jobcard": card, "last_visit": last_visit}
+
+
+@app.delete("/api/jobcards/{card_id}")
+def delete_jobcard(card_id: int) -> dict[str, Any]:
+    if not db.delete_jobcard(card_id):
+        raise HTTPException(status_code=404, detail="Job card not found")
+    return {"ok": True, "deleted_id": card_id}
+
+
+@app.post("/api/excel/delete")
+def delete_excel_listing(payload: DeleteExcelPayload) -> dict[str, Any]:
+    ds = get_data_source()
+    try:
+        res = ds.delete_visit(
+            row_num=payload.row_num,
+            regn_no=payload.regn_no,
+            j_no=payload.j_no,
+            date_iso=payload.date_iso,
+            sheet=payload.sheet or "Sheet1",
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=423, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Sheet delete failed: {exc}") from exc
+
+    deleted_row = int(res.get("deleted_row") or payload.row_num)
+    if (res.get("sheet") or payload.sheet or "Sheet1") == "Sheet1":
+        db.sync_deleted_excel_row(deleted_row)
+    if payload.card_id is not None:
+        db.delete_jobcard(payload.card_id)
+
+    return {
+        "ok": True,
+        "message": f"Deleted {res['sheet']} row {res['deleted_row']} from {Path(res['excel_path']).name if res.get('excel_path') else 'Sheet'}",
+        **res,
+    }
+
+
+@app.post("/api/jobcards")
+def save_jobcard(payload: JobCardPayload) -> dict[str, Any]:
+    data = payload.model_dump()
+    if data["j_no"].strip() == "2-":
+        data["j_no"] = ""
+    if not data["date_iso"]:
+        data["date_iso"] = dt.date.today().isoformat()
+    norm_mobile = normalize_phone(data["mobile"])
+    if norm_mobile:
+        data["mobile"] = norm_mobile
+
+    ds = get_data_source()
+    comp, veh = ds.split_make_and_model(
+        data.get("vehicle_make_model", ""),
+        data.get("company", ""),
+        data.get("vehicle", ""),
+    )
+    data["company"] = comp
+    data["vehicle"] = veh
+
+    excel_result = None
+    if payload.sync_excel:
+        try:
+            excel_result = ds.upsert_visit(
+                {
+                    "j_no": data["j_no"],
+                    "date_iso": data["date_iso"],
+                    "vehicle_make_model": data["vehicle_make_model"],
+                    "company": comp,
+                    "vehicle": veh,
+                    "regn_no": data["regn_no"],
+                    "name": data["name"],
+                    "mobile": data["mobile"],
+                    "area": data["address"],
+                    "kms": data["odometer_reading"],
+                    "tyres": data["tyres"],
+                }
+            )
+            data["excel_row"] = excel_result["row_num"]
+        except PermissionError as exc:
+            raise HTTPException(status_code=423, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Excel update failed: {exc}") from exc
+
+    saved = db.save_jobcard(data)
+    return {"ok": True, "jobcard": saved, "excel_result": excel_result}
+
+
+@app.post("/api/eod")
+def submit_eod(payload: EodPayload) -> dict[str, Any]:
+    j_no = payload.j_no.strip()
+    if not j_no or j_no == "2-":
+        raise HTTPException(status_code=400, detail="Enter Job ID (J.NO) after 2- to update Excel")
+
+    existing = (
+        (db.get_jobcard_by_id(payload.id) if payload.id is not None else None)
+        or db.get_jobcard_by_jno(j_no)
+        or {}
+    )
+    date_iso = payload.date_iso.strip() or existing.get("date_iso") or dt.date.today().isoformat()
+    norm_mobile = normalize_phone(payload.mobile) or existing.get("mobile", "")
+
+    ds = get_data_source()
+    make_model = payload.vehicle_make_model.strip() or existing.get("vehicle_make_model", "")
+    comp, veh = ds.split_make_and_model(
+        make_model,
+        payload.company.strip() or existing.get("company", ""),
+        payload.vehicle.strip() or existing.get("vehicle", ""),
+    )
+
+    merged_services = dict(existing.get("services") or {})
+    merged_services.update(payload.services or {})
+
+    merged_internal = dict(existing.get("internal") or {})
+    if payload.technician_name.strip():
+        merged_internal["technician_name"] = payload.technician_name.strip()
+    if payload.remarks.strip():
+        merged_internal["remarks"] = payload.remarks.strip()
+
+    cur_odo = payload.odometer_reading.strip() or existing.get("odometer_reading", "")
+    fit_odo = payload.odometer_at_fitment.strip() or existing.get("odometer_at_fitment", "")
+    kms_cov = payload.kms_covered.strip() or _compute_kms_covered(cur_odo, fit_odo) or existing.get("kms_covered", "")
+
+    record = {
+        "id": existing.get("id"),
+        "j_no": j_no,
+        "date_iso": date_iso,
+        "time_in": payload.time_in.strip() or existing.get("time_in", ""),
+        "time_out": payload.time_out.strip() or existing.get("time_out", ""),
+        "name": payload.name.strip() or existing.get("name", ""),
+        "address": payload.address.strip() or existing.get("address", ""),
+        "email": payload.email.strip() or existing.get("email", ""),
+        "mobile": norm_mobile,
+        "vehicle_make_model": make_model or " ".join(p for p in (comp, veh) if p),
+        "company": comp,
+        "vehicle": veh,
+        "regn_no": (payload.regn_no.strip() or existing.get("regn_no", "")).upper(),
+        "odometer_reading": cur_odo,
+        "avg_kms_day": payload.avg_kms_day.strip() or existing.get("avg_kms_day", ""),
+        "tyres": payload.tyres.strip() or existing.get("tyres", ""),
+        "vehicle_purchase_date": payload.vehicle_purchase_date.strip() or existing.get("vehicle_purchase_date", ""),
+        "current_tyre_size": (payload.current_tyre_size.strip() or existing.get("current_tyre_size", "")).upper(),
+        "current_fitted_brand": (payload.current_fitted_brand.strip() or existing.get("current_fitted_brand", "")).upper(),
+        "current_fitment_date": payload.current_fitment_date.strip() or existing.get("current_fitment_date", ""),
+        "odometer_at_fitment": fit_odo,
+        "kms_covered": kms_cov,
+        "new_fitment_date": payload.new_fitment_date.strip() or existing.get("new_fitment_date", ""),
+        "new_tyre_size": (payload.new_tyre_size.strip() or existing.get("new_tyre_size", "")).upper(),
+        "new_brand_fitted": (payload.new_brand_fitted.strip() or existing.get("new_brand_fitted", "")).upper(),
+        "fuel_level": existing.get("fuel_level", ""),
+        "other_observations": existing.get("other_observations", ""),
+        "checklist": existing.get("checklist") or {},
+        "services": merged_services,
+        "internal": merged_internal,
+        "status": "COMPLETED",
+    }
+
+    try:
+        excel_result = ds.upsert_visit(
+            {
+                "excel_row": payload.excel_row or existing.get("excel_row"),
+                "j_no": record["j_no"],
+                "date_iso": record["date_iso"],
+                "vehicle_make_model": record["vehicle_make_model"],
+                "company": comp,
+                "vehicle": veh,
+                "regn_no": record["regn_no"],
+                "name": record["name"],
+                "mobile": record["mobile"],
+                "area": record["address"],
+                "kms": record["odometer_reading"],
+                "tyres": record["tyres"],
+                "vehicle_purchase_date": record["vehicle_purchase_date"],
+                "current_tyre_size": record["current_tyre_size"],
+                "current_fitted_brand": record["current_fitted_brand"],
+                "current_fitment_date": record["current_fitment_date"],
+                "odometer_at_fitment": record["odometer_at_fitment"],
+                "new_fitment_date": record["new_fitment_date"],
+                "new_tyre_size": record["new_tyre_size"],
+                "new_brand_fitted": record["new_brand_fitted"],
+            }
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=423, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Excel update failed: {exc}") from exc
+
+    record["excel_row"] = excel_result["row_num"]
+    saved = db.save_jobcard(record)
+
+    return {
+        "ok": True,
+        "message": f"Updated {Path(excel_result['excel_path']).name if excel_result.get('excel_path') else 'Sheet'} (Sheet1 row {excel_result['row_num']}, J.NO {excel_result['j_no']})",
+        "excel_result": excel_result,
+        "jobcard": saved,
+    }
+
+
+@app.post("/api/export/pdf")
+def export_pdf(payload: JobCardPayload) -> Response:
+    data = payload.model_dump()
+    if not data["date_iso"]:
+        data["date_iso"] = dt.date.today().isoformat()
+    pdf_bytes = generate_jobcard_pdf(data)
+    safe_jno = "".join(c for c in data["j_no"] if c.isalnum() or c in ("-", "_")) or "jobcard"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="JobCard_{safe_jno}.pdf"'},
+    )
+
+
+@app.post("/api/export/excel")
+def export_excel(payload: JobCardPayload) -> Response:
+    data = payload.model_dump()
+    if not data["date_iso"]:
+        data["date_iso"] = dt.date.today().isoformat()
+    comp, veh = get_data_source().split_make_and_model(
+        data.get("vehicle_make_model", ""),
+        data.get("company", ""),
+        data.get("vehicle", ""),
+    )
+    xlsx_bytes = generate_jobcard_excel(data, comp, veh)
+    safe_jno = "".join(c for c in data["j_no"] if c.isalnum() or c in ("-", "_")) or "jobcard"
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="JobCard_{safe_jno}.xlsx"'},
+    )
