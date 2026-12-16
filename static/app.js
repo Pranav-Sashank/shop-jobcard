@@ -401,15 +401,26 @@
       }
       if (s.error) {
         $("statusSummary").textContent = `Sheet Error: ${s.error}`;
+      } else if (s.cache_loading) {
+        state._wasCacheLoading = true;
+        $("statusSummary").textContent = `Google Sheet: Connecting & loading history... | Today: ${s.today_total ?? 0} | Open: ${s.open_count}`;
+        clearTimeout(state._outboxPollTimer);
+        state._outboxPollTimer = setTimeout(() => {
+          refreshStatus(false);
+        }, 3000);
       } else {
         const label = s.gsheet_connected
           ? `Google Sheet: ${s.excel_path || "Connected"}`
           : (s.excel_path || "PCR_CUSTOMER_LIST_MERGED_SORTED.xlsx").split(/[\\/]/).pop();
         const pendingSuffix = s.outbox_pending > 0 ? ` | Sheet Syncing (${s.outbox_pending})...` : "";
         $("statusSummary").textContent = `${label} | ${Number(s.total_visits).toLocaleString()} visits | Today: ${s.today_total ?? 0} | Open: ${s.open_count}${pendingSuffix}`;
+        if (state._wasCacheLoading) {
+          state._wasCacheLoading = false;
+          loadTodayCards(false);
+        }
         if (s.outbox_pending > 0) {
           clearTimeout(state._outboxPollTimer);
-          state._outboxPollTimer = setTimeout(refreshStatus, 2500);
+          state._outboxPollTimer = setTimeout(() => refreshStatus(false), 2500);
         }
       }
     } catch (_) {
@@ -1189,10 +1200,10 @@
       state.timeInManuallyEdited = true;
       state.currentJobCardId = res.jobcard.id;
       updateJcSaveStatusText(res.jobcard);
-      await Promise.all([refreshStatus(), loadTodayCards()]);
       const label = res.jobcard.regn_no || res.jobcard.name || `#${res.jobcard.id}`;
       toastMessage = `Saved Job Card (${label}) to Today's EOD List.`;
       saveSucceeded = true;
+      Promise.all([refreshStatus(false), loadTodayCards(false)]).catch(() => {});
       return true;
     } catch (err) {
       finishActionProgress(false);

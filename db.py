@@ -209,6 +209,21 @@ class ShopDatabase:
                 (actual_row, old_row, j_no, regn_no),
             )
 
+    def update_jobcard_excel_row(self, actual_row: int, j_no: str = "", regn_no: str = "") -> None:
+        if not actual_row:
+            return
+        with self._lock, self._connect() as conn:
+            if j_no.strip() and regn_no.strip():
+                conn.execute(
+                    "UPDATE jobcards SET excel_row = ? WHERE excel_row IS NULL AND j_no = ? AND UPPER(regn_no) = UPPER(?)",
+                    (actual_row, j_no.strip(), regn_no.strip()),
+                )
+            elif j_no.strip():
+                conn.execute(
+                    "UPDATE jobcards SET excel_row = ? WHERE excel_row IS NULL AND j_no = ?",
+                    (actual_row, j_no.strip()),
+                )
+
     def get_customer_email(self, mobile: str) -> str:
         if not mobile:
             return ""

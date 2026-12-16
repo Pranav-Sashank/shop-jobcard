@@ -73,14 +73,15 @@ class GoogleSheetService(BaseSheetService):
         self._sync_lock = threading.Lock()
         self._write_lock = threading.Lock()
         self._outbox_run_lock = threading.Lock()
+        self._http_lock = threading.Lock()
         self._tail_http_lock = threading.Lock()
         self._disk_lock = threading.Lock()
         self._outbox_event = threading.Event()
         self._stop_worker = False
         self._refreshing = False
         self._refresh_epoch = 0
-        self._http = httpx.Client(follow_redirects=True, timeout=60.0)
-        self._tail_http = httpx.Client(follow_redirects=True, timeout=60.0)
+        self._http = httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60.0, connect=15.0))
+        self._tail_http = httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60.0, connect=15.0))
         if self.webapp_url and self.cache_path:
             self._load_disk_cache()
         if self._outbox_db is not None:
@@ -285,6 +286,60 @@ class GoogleSheetService(BaseSheetService):
             return
         threading.Thread(target=self._save_disk_cache_sync, daemon=True).start()
 
+    def is_cache_ready(self) -> bool:
+        with self._lock:
+            return self._cache is not None
+
+    def trigger_background_load(self) -> None:
+        with self._lock:
+            if self._cache is not None or self._refreshing or not self.webapp_url:
+                return
+            self._refreshing = True
+
+        def _worker() -> None:
+            try:
+                self._fetch_and_build_cache(force=False)
+            except Exception:
+                pass
+            finally:
+                with self._lock:
+                    self._refreshing = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _http_get_with_retry(self, use_tail: bool, url: str, params: dict[str, Any]) -> httpx.Response:
+        lock = self._tail_http_lock if use_tail else self._http_lock
+        attr = "_tail_http" if use_tail else "_http"
+        timeout = httpx.Timeout(60.0, connect=15.0)
+        with lock:
+            client = getattr(self, attr)
+            try:
+                return client.get(url, params=params)
+            except httpx.TransportError:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+                fresh = httpx.Client(follow_redirects=True, timeout=timeout)
+                setattr(self, attr, fresh)
+                return fresh.get(url, params=params)
+
+    def get_status(self, force: bool = False) -> dict[str, Any]:
+        if not force and not self.is_cache_ready():
+            if not self.webapp_url:
+                raise RuntimeError("Google Sheet Web App URL is not configured.")
+            self.trigger_background_load()
+            return {
+                "excel_path": self._source_label(),
+                "total_visits": 0,
+                "unique_phones": 0,
+                "last_filled_row": 1,
+                "last_j_no": "",
+                "suggested_next_j_no": "1",
+                "loading": True,
+            }
+        return super().get_status(force=force)
+
     def _trigger_background_refresh(self) -> None:
         if self._outbox_db is not None and self._outbox_db.count_outbox() > 0:
             self._outbox_event.set()
@@ -367,7 +422,7 @@ class GoogleSheetService(BaseSheetService):
             if token:
                 params["token"] = token
 
-            resp = self._http.get(url, params=params)
+            resp = self._http_get_with_retry(False, url, params)
             if resp.status_code in (401, 403) or "accounts.google.com" in str(resp.url):
                 raise RuntimeError(
                     "Apps Script denied access (403). In your Google Sheet open Extensions -> Apps Script -> Deploy -> Manage deployments -> Edit (pencil), set 'Execute as' to 'Me' and 'Who has access' to 'Anyone', then click Deploy."
@@ -446,8 +501,7 @@ class GoogleSheetService(BaseSheetService):
         if token:
             params["token"] = token
 
-        with self._tail_http_lock:
-            resp = self._tail_http.get(url, params=params)
+        resp = self._http_get_with_retry(True, url, params)
         if resp.status_code in (401, 403) or "accounts.google.com" in str(resp.url):
             raise RuntimeError("Apps Script denied access (403).")
         resp.raise_for_status()
@@ -459,6 +513,14 @@ class GoogleSheetService(BaseSheetService):
 
         mode = body.get("mode")
         apps_script_outdated = mode not in ("last_jno", "tail")
+        body_sheet_name = str(body.get("sheet_name") or "").strip()
+        body_sheet_url = str(body.get("sheet_url") or "").strip()
+        if body_sheet_name or body_sheet_url:
+            with self._lock:
+                if body_sheet_name:
+                    self.sheet_name = body_sheet_name
+                if body_sheet_url:
+                    self.sheet_url = body_sheet_url
         tail_jnos: list[str] = []
         tail_by_row: dict[int, str] = {}
         start_row = 2
@@ -755,21 +817,28 @@ class GoogleSheetService(BaseSheetService):
                 expected_row = payload.get("expected_row")
                 body = self._send_upsert_http(enriched)
                 actual_row = int(body.get("row_num") or 0)
+                j_no_str = str(enriched.get("j_no") or "").strip()
+                reg_str = str(enriched.get("regn_no") or "").strip()
                 if expected_row and actual_row and actual_row != int(expected_row):
                     self._outbox_db.remap_outbox_expected_row(
                         int(expected_row),
                         actual_row,
-                        str(enriched.get("j_no") or ""),
-                        str(enriched.get("regn_no") or ""),
+                        j_no_str,
+                        reg_str,
                     )
                     with self._lock:
                         if self._cache is not None:
                             for v in self._cache.visits:
-                                if v.sheet == PRIMARY and v.row_num == int(expected_row) and v.j_no == str(enriched.get("j_no") or "").strip():
+                                if v.sheet == PRIMARY and v.row_num == int(expected_row) and v.j_no == j_no_str:
                                     v.row_num = actual_row
                                     v.sr_no = str(max(1, actual_row - 2))
                             self._rebuild_cache_indexes(self._cache)
                     self._save_disk_cache_async()
+                elif not expected_row and actual_row:
+                    if hasattr(self._outbox_db, "update_jobcard_excel_row"):
+                        self._outbox_db.update_jobcard_excel_row(actual_row, j_no_str, reg_str)
+                    if self._cache is not None:
+                        self._apply_local_upsert(enriched, body)
             elif op == "delete":
                 try:
                     self._send_delete_with_recovery(
@@ -846,7 +915,7 @@ class GoogleSheetService(BaseSheetService):
             "vehicle": vehicle,
         }
 
-        if self._outbox_db is not None and self._cache is not None:
+        if self._outbox_db is not None:
             parsed_date = self._coerce_visit_date(enriched.get("date_iso")) or dt.date.today()
             date_iso_str = parsed_date.isoformat()
             regn_no = _clean_str(enriched.get("regn_no")).upper()
@@ -854,38 +923,46 @@ class GoogleSheetService(BaseSheetService):
 
             with self._lock:
                 cache = self._cache
-                matches = [v for v in cache.by_j_no.get(j_no, []) if v.date_iso == date_iso_str]
-                old = matches[0] if matches else None
-                if len(matches) > 1 and regn_no:
-                    reg_matches = [v for v in matches if v.regn_no == regn_no]
-                    old = reg_matches[0] if reg_matches else old
-                if old and old.regn_no and regn_no and old.regn_no != regn_no:
-                    raise ValueError("Job number already belongs to another vehicle on this date")
 
-                if old and old.sheet == PRIMARY:
-                    target_row = old.row_num
-                    action = "updated_existing"
-                elif (
-                    explicit_row
-                    and isinstance(explicit_row, int)
-                    and 3 <= explicit_row <= cache.last_filled_row
-                    and any(
-                        v.sheet == PRIMARY and v.row_num == explicit_row
-                        and (not v.j_no or v.j_no == j_no)
-                        and (not v.regn_no or not regn_no or v.regn_no == regn_no)
-                        for v in cache.visits
-                    )
-                ):
-                    target_row = explicit_row
-                    action = "updated_existing"
-                else:
-                    target_row = max(3, cache.last_filled_row + 1)
-                    action = "appended"
+            if cache is not None:
+                with self._lock:
+                    matches = [v for v in cache.by_j_no.get(j_no, []) if v.date_iso == date_iso_str]
+                    old = matches[0] if matches else None
+                    if len(matches) > 1 and regn_no:
+                        reg_matches = [v for v in matches if v.regn_no == regn_no]
+                        old = reg_matches[0] if reg_matches else old
+                    if old and old.regn_no and regn_no and old.regn_no != regn_no:
+                        raise ValueError("Job number already belongs to another vehicle on this date")
 
-            if action == "updated_existing":
-                enriched["excel_row"] = target_row
+                    if old and old.sheet == PRIMARY:
+                        target_row: int | None = old.row_num
+                        action = "updated_existing"
+                    elif (
+                        explicit_row
+                        and isinstance(explicit_row, int)
+                        and 3 <= explicit_row <= cache.last_filled_row
+                        and any(
+                            v.sheet == PRIMARY and v.row_num == explicit_row
+                            and (not v.j_no or v.j_no == j_no)
+                            and (not v.regn_no or not regn_no or v.regn_no == regn_no)
+                            for v in cache.visits
+                        )
+                    ):
+                        target_row = explicit_row
+                        action = "updated_existing"
+                    else:
+                        target_row = max(3, cache.last_filled_row + 1)
+                        action = "appended"
 
-            self._apply_local_upsert(enriched, {"row_num": target_row, "j_no": j_no})
+                if action == "updated_existing" and target_row is not None:
+                    enriched["excel_row"] = target_row
+
+                self._apply_local_upsert(enriched, {"row_num": target_row, "j_no": j_no})
+            else:
+                target_row = explicit_row if isinstance(explicit_row, int) and explicit_row >= 3 else None
+                action = "queued"
+                self.trigger_background_load()
+
             self._outbox_db.enqueue_outbox("upsert", {"enriched": enriched, "expected_row": target_row})
             self._outbox_event.set()
             return {

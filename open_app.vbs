@@ -42,8 +42,8 @@ Function IsServerRunning()
     On Error Resume Next
     Dim http
     Set http = CreateObject("WinHttp.WinHttpRequest.5.1")
-    http.SetTimeouts 250, 250, 250, 250
-    http.Open "GET", url & "api/status", False
+    http.SetTimeouts 1500, 1500, 1500, 1500
+    http.Open "GET", url & "api/health", False
     http.Send
     If Err.Number = 0 And http.Status >= 200 And http.Status < 500 Then
         IsServerRunning = True

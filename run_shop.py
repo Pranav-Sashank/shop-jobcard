@@ -142,16 +142,17 @@ def _auto_update_loop(server, stop_event: threading.Event, restart_flag: list[bo
 
 def _respawn_background() -> None:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-    args = [sys.executable, str(Path(__file__).resolve()), "--bg"]
+    args = [sys.executable, str(Path(__file__).resolve()), "--bg", "--respawn"]
     subprocess.Popen(args, cwd=str(BASE_DIR), creationflags=flags, close_fds=True)
 
 
-def open_when_ready(server) -> None:
+def open_when_ready(server, open_browser: bool = True) -> None:
     for _ in range(300):
         if server.started:
             faulthandler.cancel_dump_traceback_later()
             log(f"Shop ready at {APP_URL}")
-            open_app_window(APP_URL)
+            if open_browser:
+                open_app_window(APP_URL)
             return
         threading.Event().wait(0.1)
     log("Server still starting after 30 seconds. Check shop-startup.log for errors.")
@@ -160,6 +161,13 @@ def open_when_ready(server) -> None:
 if __name__ == "__main__":
     _ensure_stdio()
     bg_mode = "--bg" in sys.argv[1:]
+    respawn_mode = "--respawn" in sys.argv[1:]
+
+    if respawn_mode:
+        for _ in range(40):
+            if not is_port_open("127.0.0.1", 8000):
+                break
+            threading.Event().wait(0.2)
 
     if is_port_open("127.0.0.1", 8000):
         if not bg_mode:
@@ -181,8 +189,11 @@ if __name__ == "__main__":
             config = uvicorn.Config(app.app, host="127.0.0.1", port=8000, log_level="warning")
             server = uvicorn.Server(config)
             faulthandler.dump_traceback_later(25, file=diagnostics)
-            if not bg_mode:
-                threading.Thread(target=open_when_ready, args=(server,), daemon=True).start()
+            threading.Thread(
+                target=open_when_ready,
+                args=(server, not bg_mode),
+                daemon=True,
+            ).start()
             threading.Thread(
                 target=_auto_update_loop,
                 args=(server, stop_updater, restart_requested),

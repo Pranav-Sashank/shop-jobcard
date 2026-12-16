@@ -156,6 +156,12 @@ def serve_index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/api/health")
+def health_check() -> dict[str, bool]:
+    """Instant non-blocking health probe for the desktop launcher."""
+    return {"ok": True}
+
+
 @app.get("/api/download/start-app")
 def download_start_app() -> Response:
     bat_path = BASE_DIR / "start_app.bat"
@@ -287,6 +293,7 @@ def get_status(refresh: bool = False) -> dict[str, Any]:
     sheet_status["sheet_url"] = gsheet.sheet_url if gs_mode else ""
     sheet_status["last_sync_iso"] = gsheet.last_sync_iso if gs_mode else ""
     sheet_status["outbox_pending"] = gsheet.get_pending_outbox_count() if gs_mode else 0
+    sheet_status["cache_loading"] = bool(gs_mode and sheet_status.get("loading"))
     return {**sheet_status, **counts}
 
 
@@ -508,11 +515,15 @@ def list_jobcards(
 
     items = list(db_items)
     if include_excel and status.upper() in ("ALL", "COMPLETED"):
-        try:
-            ds = get_data_source()
-            xl_visits = ds.lookup_date(clean_date) if clean_date else ds.lookup_recent(limit=120)
-        except Exception:
+        if is_gsheet_mode() and not refresh and not gsheet.is_cache_ready():
+            gsheet.trigger_background_load()
             xl_visits = []
+        else:
+            try:
+                ds = get_data_source()
+                xl_visits = ds.lookup_date(clean_date) if clean_date else ds.lookup_recent(limit=120)
+            except Exception:
+                xl_visits = []
 
         seen_rows = {
             int(c["excel_row"])
@@ -771,12 +782,18 @@ def submit_eod(payload: EodPayload) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Excel update failed: {exc}") from exc
 
-    record["excel_row"] = excel_result["row_num"]
+    record["excel_row"] = excel_result.get("row_num")
     saved = db.save_jobcard(record)
+
+    sheet_label = Path(excel_result["excel_path"]).name if excel_result.get("excel_path") else "Sheet"
+    if excel_result.get("row_num"):
+        msg = f"Updated {sheet_label} (Sheet1 row {excel_result['row_num']}, J.NO {excel_result['j_no']})"
+    else:
+        msg = f"Saved locally & queued for {sheet_label} sync (J.NO {excel_result['j_no']})"
 
     return {
         "ok": True,
-        "message": f"Updated {Path(excel_result['excel_path']).name if excel_result.get('excel_path') else 'Sheet'} (Sheet1 row {excel_result['row_num']}, J.NO {excel_result['j_no']})",
+        "message": msg,
         "excel_result": excel_result,
         "jobcard": saved,
     }
