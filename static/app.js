@@ -780,7 +780,21 @@
     updateJcSaveStatusText(card);
   }
 
-  function clearJobCard() {
+  let activeLookupController = null;
+  let activeLookupQuery = "";
+  let activeLookupSeq = 0;
+  let phoneDebounce = null;
+  let regnDebounce = null;
+
+  function clearJobCard({ scrollTop = false } = {}) {
+    clearTimeout(phoneDebounce);
+    clearTimeout(regnDebounce);
+    if (activeLookupController) {
+      activeLookupController.abort();
+      activeLookupController = null;
+      activeLookupQuery = "";
+    }
+    activeLookupSeq++;
     state.currentJobCardId = null;
     state.lastVisitRef = null;
     state.timeInManuallyEdited = false;
@@ -810,13 +824,33 @@
     state.lookupVisits = [];
     state.lookupVehicles = [];
     state.lookupEmail = "";
+    if (scrollTop) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      if ($("sidePhoneInput")) $("sidePhoneInput").focus({ preventScroll: true });
+    }
+  }
+
+  function resetJobCardForSelection(fields = {}) {
+    state.currentJobCardId = null;
+    state.timeInManuallyEdited = false;
+    populateJobCard(
+      {
+        j_no: "",
+        date_iso: todayIso(),
+        time_in: nowTime12h(),
+        time_out: "",
+        checklist: {},
+        services: {},
+        internal: {},
+        ...fields,
+      },
+      false
+    );
   }
 
   async function handleNewCard() {
     await refreshStatus();
-    clearJobCard();
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    if ($("sidePhoneInput")) $("sidePhoneInput").focus({ preventScroll: true });
+    clearJobCard({ scrollTop: true });
     showToast("Ready for new job card.");
   }
 
@@ -837,16 +871,14 @@
 
   // Phone Lookup & Side Table
   function applyVehicleSelection(record, email) {
-    $("jcName").value = record.name || "";
-    $("jcAddress").value = record.area || "";
-    if (email) $("jcEmail").value = email;
-    $("jcMobile").value = record.mobile || normalizePhone($("sidePhoneInput").value);
-    $("jcDate").value = todayIso();
-    if (!state.timeInManuallyEdited) {
-      $("jcTimeIn").value = nowTime12h();
-    }
-    $("jcVehicleMakeModel").value = record.vehicle_full || "";
-    $("jcRegnNo").value = (record.regn_no || "").toUpperCase();
+    resetJobCardForSelection({
+      name: record.name || "",
+      address: record.area || "",
+      email: email || "",
+      mobile: record.mobile || normalizePhone($("sidePhoneInput").value),
+      vehicle_make_model: record.vehicle_full || "",
+      regn_no: (record.regn_no || "").toUpperCase(),
+    });
 
     const lastKms = record.last_kms !== undefined ? record.last_kms : record.kms;
     const lastDateIso = record.last_date_iso || record.date_iso || "";
@@ -869,7 +901,7 @@
     const matched = visits.filter(
       (v) => (v.regn_no || "") === (veh.regn_no || "") && (v.vehicle_full || "") === (veh.vehicle_full || "")
     );
-    $("visitsHistoryTitle").textContent = `2. Visit History — ${veh.vehicle_full || "VEHICLE"}${veh.regn_no ? " (" + veh.regn_no + ")" : ""} (${matched.length})`;
+    $("visitsHistoryTitle").textContent = `2. Individual Visits — ${veh.vehicle_full || "VEHICLE"}${veh.regn_no ? " (" + veh.regn_no + ")" : ""} (${matched.length})`;
     $("visitsHistoryBox").classList.remove("hidden");
 
     if (matched.length === 0) {
@@ -879,8 +911,7 @@
 
     matched.forEach((v, idx) => {
       const tr = document.createElement("tr");
-      if (idx === 0) tr.classList.add("selected-visit-row");
-      tr.title = "Click row to fill Job Card";
+      tr.title = "Click visit to fill Job Card";
       tr.innerHTML = `
         <td>${idx + 1}</td>
         <td>${escapeHtml(v.date_display || "")}</td>
@@ -899,10 +930,6 @@
       tbody.appendChild(tr);
     });
   }
-
-  let activeLookupController = null;
-  let activeLookupQuery = "";
-  let activeLookupSeq = 0;
 
   function parseLookupInput(rawInput) {
     const raw = String(rawInput || "").trim();
@@ -989,7 +1016,7 @@
         return;
       }
 
-      $("sideLookupStatus").textContent = `Found ${vehicles.length} vehicle(s) (${visits.length} visit(s)) for ${query}. Click any vehicle or visit row to fill the Job Card below.`;
+      $("sideLookupStatus").textContent = `Found ${vehicles.length} vehicle(s) (${visits.length} visit(s)) for ${query}. Select a vehicle, then click a visit to fill the Job Card.`;
 
       if (vehicles.length > 0) {
         $("vehicleOptionsBox").classList.remove("hidden");
@@ -1005,9 +1032,7 @@
           btn.addEventListener("click", () => {
             vList.querySelectorAll(".vehicle-option-btn").forEach((b) => b.classList.remove("active"));
             btn.classList.add("active");
-            applyVehicleSelection(veh, savedEmail);
             renderVisitsForVehicle(veh, visits, savedEmail);
-            scrollToJobCard($("jcOdometer"));
           });
           vList.appendChild(btn);
 
@@ -1049,22 +1074,17 @@
     }
     state.lastVisitRef = null;
     $("jcLastKmsHint").textContent = "";
-    if (phone) $("jcMobile").value = phone;
-    $("jcDate").value = todayIso();
-    if (!state.timeInManuallyEdited) {
-      $("jcTimeIn").value = nowTime12h();
-    }
-    $("jcVehicleMakeModel").value = "";
-    $("jcRegnNo").value = regn || "";
-    $("jcOdometer").value = "";
-    $("jcAvgKms").value = "";
-    $("jcTyres").value = "";
 
     const existingCustomer = state.lookupVehicles && state.lookupVehicles[0];
+    resetJobCardForSelection({
+      mobile: phone,
+      regn_no: regn || "",
+      name: existingCustomer && existingCustomer.name ? existingCustomer.name : "",
+      address: existingCustomer && existingCustomer.area ? existingCustomer.area : "",
+      email: existingCustomer && state.lookupEmail ? state.lookupEmail : "",
+    });
+
     if (existingCustomer) {
-      if (existingCustomer.name) $("jcName").value = existingCustomer.name;
-      if (existingCustomer.area) $("jcAddress").value = existingCustomer.area;
-      if (state.lookupEmail) $("jcEmail").value = state.lookupEmail;
       if (scroll) scrollToJobCard($("jcVehicleMakeModel"));
       else $("jcVehicleMakeModel").focus();
       showToast(`Loaded customer for ${phone || regn} — enter new vehicle details.`);
@@ -1081,7 +1101,6 @@
 
   $("btnSideCreateNew").addEventListener("click", () => transferLookupToNewJobCard({ scroll: true }));
 
-  let phoneDebounce = null;
   $("jcMobile").addEventListener("input", () => {
     const norm = normalizePhone($("jcMobile").value);
     $("sidePhoneInput").value = norm;
@@ -1100,7 +1119,6 @@
     }
   });
 
-  let regnDebounce = null;
   $("jcRegnNo").addEventListener("input", () => {
     const cleanReg = $("jcRegnNo").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
     clearTimeout(regnDebounce);
@@ -1178,8 +1196,9 @@
 
   // Save Job Card (allowed without Job ID / Odometer / No. of Tyres; appears in Today's EOD list)
   let saveInFlight = false;
-  async function saveCurrentJobCard() {
-    if (saveInFlight) return false;
+  let saveInFlightPromise = null;
+  async function saveCurrentJobCard({ clearAfter = true } = {}) {
+    if (saveInFlight && saveInFlightPromise) return saveInFlightPromise;
     const payload = collectJobCardPayload();
     if (!payload.name && !payload.mobile && !payload.regn_no && !payload.vehicle_make_model) {
       showToast("Enter at least Customer Name, Contact No., or Vehicle details before saving.", true);
@@ -1192,42 +1211,67 @@
     startActionProgress("Saving Job Card...");
     let saveSucceeded = false;
     let toastMessage = "";
-    try {
-      const res = await apiJson("/api/jobcards", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      state.timeInManuallyEdited = true;
-      state.currentJobCardId = res.jobcard.id;
-      updateJcSaveStatusText(res.jobcard);
-      const label = res.jobcard.regn_no || res.jobcard.name || `#${res.jobcard.id}`;
-      toastMessage = `Saved Job Card (${label}) to Today's EOD List.`;
-      saveSucceeded = true;
-      Promise.all([refreshStatus(false), loadTodayCards(false)]).catch(() => {});
-      return true;
-    } catch (err) {
-      finishActionProgress(false);
-      showToast(err.message, true);
-      return false;
-    } finally {
-      saveInFlight = false;
-      saveBtns.forEach((b) => { b.disabled = false; });
-      if (saveSucceeded) {
-        finishActionProgress(true, "Saved", () => showToast(toastMessage));
+    saveInFlightPromise = (async () => {
+      try {
+        const res = await apiJson("/api/jobcards", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        state.timeInManuallyEdited = true;
+        state.currentJobCardId = res.jobcard.id;
+        updateJcSaveStatusText(res.jobcard);
+        const label = res.jobcard.regn_no || res.jobcard.name || `#${res.jobcard.id}`;
+        toastMessage = `Saved Job Card (${label}) to Today's EOD List — cleared for next entry.`;
+        saveSucceeded = true;
+        if (clearAfter) {
+          clearJobCard({ scrollTop: true });
+        }
+        Promise.all([refreshStatus(false), loadTodayCards(false)]).catch(() => {});
+        return true;
+      } catch (err) {
+        finishActionProgress(false);
+        showToast(err.message, true);
+        return false;
+      } finally {
+        saveInFlight = false;
+        saveInFlightPromise = null;
+        saveBtns.forEach((b) => { b.disabled = false; });
+        if (saveSucceeded) {
+          finishActionProgress(true, "Saved", () => showToast(toastMessage));
+        }
       }
+    })();
+    return saveInFlightPromise;
+  }
+
+  async function ensureSavedBeforeGenerate() {
+    const payload = collectJobCardPayload();
+    if (payload.name || payload.mobile || payload.regn_no || payload.vehicle_make_model) {
+      await saveCurrentJobCard({ clearAfter: false });
     }
+    return collectJobCardPayload();
   }
 
   async function printCurrentJobCard() {
     const payload = collectJobCardPayload();
-    if (payload.name || payload.mobile || payload.regn_no || payload.vehicle_make_model) {
-      await saveCurrentJobCard();
+    const hasData = Boolean(payload.name || payload.mobile || payload.regn_no || payload.vehicle_make_model);
+    if (hasData) {
+      const ok = await saveCurrentJobCard({ clearAfter: false });
+      if (!ok) return;
     }
+    let clearedAfterPrint = false;
+    const finishPrintReset = () => {
+      if (clearedAfterPrint) return;
+      clearedAfterPrint = true;
+      clearJobCard({ scrollTop: true });
+    };
+    window.addEventListener("afterprint", finishPrintReset, { once: true });
     window.print();
+    setTimeout(finishPrintReset, 800);
   }
 
-  $("btnSaveCard").addEventListener("click", saveCurrentJobCard);
-  $("btnSaveCardBottom").addEventListener("click", saveCurrentJobCard);
+  $("btnSaveCard").addEventListener("click", () => saveCurrentJobCard({ clearAfter: true }));
+  $("btnSaveCardBottom").addEventListener("click", () => saveCurrentJobCard({ clearAfter: true }));
 
   // Shared Export Helpers
   async function downloadBlobExport(url, payload, filename) {
@@ -1310,24 +1354,30 @@
   $("btnPrintCardBottom").addEventListener("click", printCurrentJobCard);
 
   $("btnDownloadPdf").addEventListener("click", async () => {
-    const payload = collectJobCardPayload();
+    const payload = await ensureSavedBeforeGenerate();
     if (!payload.j_no) payload.j_no = state.suggestedNextJno || "jobcard";
     try {
       await downloadBlobExport("/api/export/pdf", payload, `JobCard_${payload.j_no}.pdf`);
-      showToast(`Downloaded JobCard_${payload.j_no}.pdf`);
+      showToast(`Downloaded JobCard_${payload.j_no}.pdf — cleared for next entry.`);
+      clearJobCard({ scrollTop: true });
     } catch (err) {
       showToast(err.message, true);
     }
   });
 
-  $("btnCopyExcel").addEventListener("click", () => copyForExcel(collectJobCardPayload()));
+  $("btnCopyExcel").addEventListener("click", async () => {
+    const payload = await ensureSavedBeforeGenerate();
+    await copyForExcel(payload);
+    clearJobCard({ scrollTop: true });
+  });
 
   $("btnDownloadExcel").addEventListener("click", async () => {
-    const payload = collectJobCardPayload();
+    const payload = await ensureSavedBeforeGenerate();
     if (!payload.j_no) payload.j_no = state.suggestedNextJno || "jobcard";
     try {
       await downloadBlobExport("/api/export/excel", payload, `JobCard_${payload.j_no}.xlsx`);
-      showToast(`Downloaded JobCard_${payload.j_no}.xlsx`);
+      showToast(`Downloaded JobCard_${payload.j_no}.xlsx — cleared for next entry.`);
+      clearJobCard({ scrollTop: true });
     } catch (err) {
       showToast(err.message, true);
     }
@@ -1930,12 +1980,42 @@
       .replace(/"/g, "&quot;");
   }
 
-  // Keep TIME IN synced automatically to live clock on unsaved new cards
-  setInterval(() => {
-    if (!state.timeInManuallyEdited && $("jcName").value.trim() === "" && $("jcMobile").value.trim() === "") {
-      $("jcTimeIn").value = nowTime12h();
+  // Keep DATE and TIME IN synced automatically to live clock on unsaved new cards
+  function syncLiveClockOnNewCard(forceNow = false) {
+    if (forceNow || (!state.timeInManuallyEdited && state.currentJobCardId === null)) {
+      const nowStr = nowTime12h();
+      $("jcDate").value = todayIso();
+      $("jcTimeIn").value = nowStr;
+      if (forceNow) {
+        state.timeInManuallyEdited = false;
+      }
+      return nowStr;
     }
-  }, 15000);
+    return $("jcTimeIn").value;
+  }
+
+  if ($("btnRefreshTime")) {
+    $("btnRefreshTime").addEventListener("click", () => {
+      window.location.reload();
+    });
+  }
+
+  function scheduleMinuteClockTick() {
+    const now = new Date();
+    const delayMs = Math.max(250, (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 40);
+    setTimeout(() => {
+      syncLiveClockOnNewCard(false);
+      scheduleMinuteClockTick();
+    }, delayMs);
+  }
+
+  scheduleMinuteClockTick();
+  setInterval(() => syncLiveClockOnNewCard(false), 15000);
+  window.addEventListener("focus", () => syncLiveClockOnNewCard(false));
+  window.addEventListener("pageshow", () => syncLiveClockOnNewCard(false));
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) syncLiveClockOnNewCard(false);
+  });
 
   async function init() {
     $("jcNo").value = "2-";

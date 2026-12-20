@@ -71,9 +71,9 @@ def generate_jobcard_pdf(data: dict[str, Any]) -> bytes:
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
     w, h = A4  # 210mm x 297mm
-    margin = 9 * mm
-    left = margin
-    right = w - margin
+    margin = 5 * mm
+    left = 18 * mm
+    right = w - 4 * mm
     cw = right - left
 
     maroon = colors.HexColor("#8b1313")
@@ -133,25 +133,25 @@ def generate_jobcard_pdf(data: dict[str, Any]) -> bytes:
 
     c.setFont(FONT_BOLD, 8.2)
     c.drawString(left + 2.5 * mm, box_top - 6.2 * mm, "NAME")
-    c.setFont(FONT_BOLD, 9.5)
+    c.setFont(FONT_BOLD, 12.5)
     c.drawString(left + 15 * mm, box_top - 6.2 * mm, str(data.get("name") or "")[:55])
     c.line(left + 14 * mm, box_top - 7.3 * mm, left + cust_w - 3 * mm, box_top - 7.3 * mm)
 
     c.setFont(FONT_BOLD, 8.2)
     c.drawString(left + 2.5 * mm, box_top - 13.8 * mm, "ADDRESS")
-    c.setFont(FONT_BOLD, 9)
+    c.setFont(FONT_BOLD, 11.8)
     c.drawString(left + 19 * mm, box_top - 13.8 * mm, str(data.get("address") or "")[:28])
     c.line(left + 18 * mm, box_top - 14.9 * mm, left + 65 * mm, box_top - 14.9 * mm)
 
     c.setFont(FONT_BOLD, 8.2)
     c.drawString(left + 67 * mm, box_top - 13.8 * mm, "EMAIL")
-    c.setFont(FONT_BOLD, 9)
+    c.setFont(FONT_BOLD, 11.5)
     c.drawString(left + 78 * mm, box_top - 13.8 * mm, str(data.get("email") or "")[:24])
     c.line(left + 77 * mm, box_top - 14.9 * mm, left + cust_w - 3 * mm, box_top - 14.9 * mm)
 
     c.setFont(FONT_BOLD, 8.2)
     c.drawString(left + 2.5 * mm, box_top - 21.4 * mm, "CONTACT No.")
-    c.setFont(FONT_BOLD, 9.5)
+    c.setFont(FONT_BOLD, 12.5)
     c.drawString(left + 24 * mm, box_top - 21.4 * mm, str(data.get("mobile") or ""))
     c.line(left + 23 * mm, box_top - 22.5 * mm, left + cust_w - 3 * mm, box_top - 22.5 * mm)
 
@@ -166,9 +166,9 @@ def generate_jobcard_pdf(data: dict[str, Any]) -> bytes:
     c.drawString(meta_x + 2 * mm, mid_my - 4.5 * mm, "TIME IN :")
     c.drawString(mid_mx + 2 * mm, mid_my - 4.5 * mm, "TIME OUT :")
 
-    c.setFont(FONT_BOLD, 10)
+    c.setFont(FONT_BOLD, 12.8)
     c.drawString(meta_x + 2 * mm, box_top - 10 * mm, str(data.get("j_no") or "2-"))
-    c.setFont(FONT_BOLD, 9.2)
+    c.setFont(FONT_BOLD, 12)
     c.drawString(mid_mx + 2 * mm, box_top - 10 * mm, _fmt_date(str(data.get("date_iso") or "")))
     c.drawString(meta_x + 2 * mm, mid_my - 10 * mm, str(data.get("time_in") or ""))
     c.drawString(mid_mx + 2 * mm, mid_my - 10 * mm, str(data.get("time_out") or ""))
@@ -193,7 +193,7 @@ def generate_jobcard_pdf(data: dict[str, Any]) -> bytes:
         cx = (col_x[i] + col_x[i + 1]) / 2
         c.setFont(FONT_BOLD, 7.5)
         c.drawCentredString(cx, veh_top - 4.4 * mm, hdr)
-        c.setFont(FONT_BOLD, 9.5)
+        c.setFont(FONT_BOLD, 12.5)
         c.drawCentredString(cx, veh_top - 12 * mm, vals[i])
 
     # Checklist & Fuel Level Row
@@ -240,7 +240,7 @@ def generate_jobcard_pdf(data: dict[str, Any]) -> bytes:
     obs_x = left + 150 * mm
     c.setFont(FONT_BOLD, 6.8)
     c.drawString(obs_x, chk_top - 4.2 * mm, "OTHER OBSERVATIONS")
-    c.setFont(FONT_BOLD, 7)
+    c.setFont(FONT_BOLD, 9.5)
     obs_text = str(data.get("other_observations") or "")
     c.drawString(obs_x, chk_top - 8.8 * mm, obs_text[:28])
     if len(obs_text) > 28:
@@ -355,7 +355,7 @@ def generate_jobcard_pdf(data: dict[str, Any]) -> bytes:
             c.setFont(FONT_BOLD, 6.2)
             c.drawString(left + 2.5 * mm, ty - 1.3 * mm, "INITIAL/RECOMMENDED")
             row_map = tyre_details.get(r_key) or {}
-            c.setFont(FONT_BOLD, 7.2)
+            c.setFont(FONT_BOLD, 9.8)
             for c_i, k in enumerate(td_keys):
                 x0 = td_cols[c_i + 1]
                 x1 = td_cols[c_i + 2]
@@ -366,7 +366,7 @@ def generate_jobcard_pdf(data: dict[str, Any]) -> bytes:
             c.setFont(FONT_BOLD, 7.2)
             c.drawString(left + 2.5 * mm, ty, label)
             row_map = tyre_details.get(r_key) or {}
-            c.setFont(FONT_BOLD, 7.5)
+            c.setFont(FONT_BOLD, 10.2)
             for c_i, k in enumerate(td_keys):
                 val = str(row_map.get(k) or "")[:14]
                 c.drawCentredString((td_cols[c_i + 1] + td_cols[c_i + 2]) / 2, ty, val)
@@ -396,7 +396,7 @@ def generate_jobcard_pdf(data: dict[str, Any]) -> bytes:
     for c_i, lbl in enumerate(td_labels):
         c.drawCentredString((td_cols[c_i + 1] + td_cols[c_i + 2]) / 2, wb_top - 4 * mm, lbl)
     c.setFillColor(colors.black)
-    c.setFont(FONT_BOLD, 8)
+    c.setFont(FONT_BOLD, 10.4)
     wb_data = internal.get("wheel_balancing") or {}
     for c_i, k in enumerate(td_keys):
         c.drawCentredString((td_cols[c_i + 1] + td_cols[c_i + 2]) / 2, wb_top - 10.8 * mm, str(wb_data.get(k) or "")[:10])
@@ -454,7 +454,7 @@ def generate_jobcard_pdf(data: dict[str, Any]) -> bytes:
         c.setFont(FONT_BOLD, 7.2)
         c.drawString(left + 2.5 * mm, ry, lbl)
         rmap = wa_data.get(r_k) or {}
-        c.setFont(FONT_BOLD, 7.2)
+        c.setFont(FONT_BOLD, 10)
         for c_i, wk in enumerate(wa_keys):
             c.drawCentredString((wa_cols[c_i + 1] + wa_cols[c_i + 2]) / 2, ry, str(rmap.get(wk) or "")[:8])
 
@@ -474,13 +474,21 @@ def generate_jobcard_pdf(data: dict[str, Any]) -> bytes:
     c.drawString(wa_cols[1] + 2 * mm, bot_line_1, "INTROGENISING")
     c.drawString(wa_cols[1] + 2 * mm, bot_line_2, "NEW FILL/TOP UP")
     c.drawString(wa_cols[3] + 2 * mm, bot_y - 4 * mm, "REMARKS")
-    c.setFont(FONT_BOLD, 8)
-    remarks = str(internal.get("remarks") or "")
-    c.drawString(wa_cols[3] + 2 * mm, bot_y - 10 * mm, remarks[:75])
+    remarks = str(internal.get("remarks") or "").strip()
+    if len(remarks) <= 26:
+        c.setFont(FONT_BOLD, 20)
+        c.drawString(wa_cols[3] + 2 * mm, bot_y - 13 * mm, remarks)
+    else:
+        c.setFont(FONT_BOLD, 17)
+        c.drawString(wa_cols[3] + 2 * mm, bot_y - 10.5 * mm, remarks[:34])
+        c.drawString(wa_cols[3] + 2 * mm, bot_y - 16.5 * mm, remarks[34:68])
 
     foot_y = wa_top - wa_h - 4.5 * mm
     c.setFont(FONT_BOLD, 8.2)
-    c.drawString(left + 1 * mm, foot_y, f"TECHNICIAN NAME: {str(internal.get('technician_name') or '')}")
+    c.drawString(left + 1 * mm, foot_y, "TECHNICIAN NAME:")
+    c.setFont(FONT_BOLD, 10.8)
+    c.drawString(left + 29 * mm, foot_y, str(internal.get("technician_name") or ""))
+    c.setFont(FONT_BOLD, 8.2)
     c.drawRightString(right - 2 * mm, foot_y - 5.5 * mm, "CUSTOMER SIGNATURE")
 
     c.showPage()

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Lakshmi Sahasra Tyre Zone - Job Card</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261215_06" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261220_04" />
 </head>
 <body>
   <header class="topbar no-print">
@@ -20,7 +20,7 @@
       <span id="statusSummary" class="status-text">Loading Sheet...</span>
       <button id="btnSyncSheet" class="btn btn-sm" type="button">Sync Sheet</button>
       <button id="btnGsheetSetup" class="btn btn-sm" type="button">Google Sheet</button>
-      <a href="/api/download/start-app" download="start_app.bat" class="btn btn-sm" style="text-decoration:none;">Download start_app.bat</a>
+      <button id="btnRefreshTime" class="btn btn-sm" type="button" title="Refresh the entire page, time, and latest data">Refresh</button>
       <a id="topGsheetLink" href="https://docs.google.com/spreadsheets/d/1IAf9s10DZco0pxVULNcLU1H1hblUwB89lsxZtlHPGBc/edit" target="_blank" rel="noopener" class="btn btn-sm" style="text-decoration:none;">Open Google Sheet</a>
     </div>
   </header>
@@ -102,7 +102,7 @@
       <aside class="side-panel no-print">
         <div class="panel-header">
           <h2>Customer Visit History</h2>
-          <p class="muted">Search by Phone No. or Vehicle Regn No. Click any vehicle or visit row to select, or enter a new customer below.</p>
+          <p class="muted">Search by Phone No. or Vehicle Regn No., select a vehicle, then click any individual visit to fill the Job Card.</p>
         </div>
 
         <div class="search-row">
@@ -113,12 +113,12 @@
         <div id="sideLookupStatus" class="side-status muted">Waiting for phone number or vehicle regn no.</div>
 
         <div id="vehicleOptionsBox" class="vehicle-options hidden">
-          <div class="sub-label">1. Select Vehicle (click to auto-fill &amp; go to Job Card)</div>
+          <div class="sub-label">1. Select Vehicle (click to view its visits)</div>
           <div id="vehicleOptionsList" class="vehicle-list"></div>
         </div>
 
-        <div id="visitsHistoryBox" class="hidden">
-          <div id="visitsHistoryTitle" class="sub-label">2. Visit History (click any row to fill Job Card)</div>
+        <div id="visitsHistoryBox" class="visits-history hidden">
+          <div id="visitsHistoryTitle" class="sub-label">2. Individual Visits (click any visit row to fill Job Card)</div>
           <div class="table-wrap">
             <table class="data-table visits-table">
               <thead>
@@ -239,7 +239,7 @@
           </div>
           <div class="jc-veh-cell">
             <label for="jcOdometer">ODOMETER READING</label>
-            <input id="jcOdometer" type="text" inputmode="numeric" placeholder="At EOD" autocomplete="off" />
+            <input id="jcOdometer" type="text" inputmode="numeric" autocomplete="off" />
           </div>
           <div class="jc-veh-cell">
             <label for="jcAvgKms">AVG KMS RUN / DAY</label>
@@ -325,9 +325,6 @@
           </div>
           <div class="srv-cell">
             <label class="srv-cell-label"><input type="checkbox" data-srv="wheel_alignment" /><span>WHEEL ALIGNMENT</span></label>
-            <select class="srv-qty-select" data-srv-qty="wheel_alignment" aria-label="Wheel Alignment count">
-              <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option>
-            </select>
           </div>
           <div class="srv-cell">
             <label class="srv-cell-label"><input type="checkbox" data-srv="ac_recovery_recharge" /><span>A/C. RECOVERY &amp; RECHARGE</span></label>
@@ -699,6 +696,6 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=20261216_01"></script>
+  <script src="/static/app.js?v=20261220_08"></script>
 </body>
 </html>

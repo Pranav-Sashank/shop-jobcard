@@ -608,13 +608,13 @@ body {
   max-height: 360px;
 }
 
-/* Model Job Card Sheet - Faithful to jobcard.pdf */
+/* Model Job Card Sheet - Faithful to jobcard.pdf with extra left filing space */
 .jobcard-sheet {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
-  padding: 18px 22px;
+  padding: 18px 18px 18px 34px;
   font-family: "Calibri", "Segoe UI", Arial, sans-serif;
   min-height: 1050px;
   display: flex;
@@ -696,7 +696,7 @@ body {
 
 .jc-top-grid {
   display: grid;
-  grid-template-columns: 1.52fr 1fr;
+  grid-template-columns: 1.62fr 1fr;
   gap: 7px;
   margin-bottom: 5px;
 }
@@ -728,6 +728,7 @@ body {
   gap: 6px;
   border-bottom: 1px solid #333;
   padding-bottom: 2px;
+  min-width: 0;
 }
 
 .jc-line-field label {
@@ -740,7 +741,8 @@ body {
   border: none;
   outline: none;
   width: 100%;
-  font-size: 12px;
+  min-width: 0;
+  font-size: 16px;
   font-weight: 700;
   background: transparent;
   padding: 1px 2px;
@@ -778,7 +780,7 @@ body {
   border: none;
   outline: none;
   width: 100%;
-  font-size: 12px;
+  font-size: 16px;
   font-weight: 700;
   background: transparent;
   padding: 1px 0;
@@ -810,8 +812,8 @@ body {
 .jc-veh-cell input {
   border: none;
   outline: none;
-  padding: 6px;
-  font-size: 12px;
+  padding: 4px 6px;
+  font-size: 16px;
   font-weight: 700;
   text-align: center;
   width: 100%;
@@ -898,7 +900,7 @@ body {
   border-bottom: 1px solid #ccc;
   resize: none;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 14.5px;
   padding: 1px 2px;
   outline: none;
 }
@@ -920,7 +922,7 @@ body {
 
 .fuel-gauge-wrap select {
   border: 1px solid #999;
-  font-size: 10px;
+  font-size: 12.5px;
   padding: 1px 2px;
 }
 
@@ -983,7 +985,7 @@ body {
 .srv-qty-select {
   border: 1px solid var(--border-dark);
   background: #ffffff;
-  font-size: 10.5px;
+  font-size: 12.5px;
   font-weight: 700;
   padding: 1px 4px;
   min-width: 40px;
@@ -1088,7 +1090,7 @@ body {
   width: 100%;
   border: none;
   outline: none;
-  font-size: 10px;
+  font-size: 13.5px;
   text-align: center;
   background: transparent;
   padding: 1px;
@@ -1135,7 +1137,9 @@ body {
   outline: none;
   resize: none;
   font-family: inherit;
-  font-size: 10.5px;
+  font-size: 28px;
+  line-height: 1.08;
+  min-height: 58px;
   background: transparent;
 }
 
@@ -1163,7 +1167,7 @@ body {
   border-bottom: 1px solid #111;
   outline: none;
   width: 180px;
-  font-size: 11px;
+  font-size: 14.5px;
   font-weight: 700;
 }
 
@@ -1989,7 +1993,7 @@ body {
   }
   @page {
     size: A4 portrait;
-    margin: 5mm 6mm;
+    margin: 5mm 4mm 5mm 18mm;
   }
 
   html,
@@ -2027,10 +2031,10 @@ body {
     padding: 0 !important;
     margin: 0 !important;
     width: 100% !important;
-    height: 279mm !important;
-    min-height: 279mm !important;
-    max-height: 279mm !important;
-    overflow: hidden !important;
+    height: 285mm !important;
+    min-height: 285mm !important;
+    max-height: none !important;
+    overflow: visible !important;
     display: flex !important;
     flex-direction: column !important;
     justify-content: space-between !important;
@@ -2039,125 +2043,143 @@ body {
   }
 
   .jc-header {
-    margin-bottom: 4px !important;
+    margin-bottom: 2px !important;
   }
 
   .mrf-logo-img {
-    width: 62px !important;
+    width: 60px !important;
   }
 
   .jc-shop-info {
-    font-size: 10.8px !important;
-    line-height: 1.2 !important;
+    font-size: 10.5px !important;
+    line-height: 1.18 !important;
   }
 
   .jc-box {
-    margin-bottom: 4px !important;
+    margin-bottom: 3px !important;
   }
 
   .jc-top-grid {
-    margin-bottom: 4px !important;
+    margin-bottom: 3px !important;
   }
 
   .jc-customer-box {
-    padding: 6px 8px !important;
-    gap: 6px !important;
+    padding: 4px 7px !important;
+    gap: 4px !important;
   }
 
   .jc-meta-cell {
-    padding: 4px 6px !important;
-  }
-
-  .jc-veh-cell label {
     padding: 3px 6px !important;
   }
 
+  .jc-veh-cell label {
+    padding: 2.5px 5px !important;
+  }
+
   .jc-veh-cell input {
-    padding: 6px !important;
+    padding: 2.5px 4px !important;
+    font-size: 15.5px !important;
+  }
+
+  .jc-line-field input,
+  .jc-meta-cell input {
+    font-size: 15.5px !important;
+    padding: 0 2px !important;
   }
 
   .car-diagram-img {
-    width: 94px !important;
+    width: 88px !important;
   }
 
   .jc-items-area {
-    padding: 5px 10px !important;
+    padding: 4px 8px !important;
   }
 
   .jc-items-grid {
-    gap: 5px 12px !important;
+    gap: 4px 10px !important;
   }
 
   .jc-obs-fuel {
-    padding: 4px 6px !important;
+    padding: 3px 6px !important;
+  }
+
+  .jc-obs-fuel textarea {
+    font-size: 13.5px !important;
   }
 
   .jc-section-heading {
-    margin: 3px 0 !important;
-    font-size: 11.2px !important;
+    margin: 2px 0 !important;
+    font-size: 11px !important;
   }
 
   .srv-cell {
-    padding: 4px 6px !important;
+    padding: 3px 6px !important;
     font-size: 9.8px !important;
   }
 
   .srv-qty-select {
-    font-size: 10px !important;
+    font-size: 12px !important;
     padding: 0 3px !important;
     min-width: 34px !important;
-    height: 19px !important;
+    height: 18px !important;
   }
 
   .jc-sig-row {
-    padding: 16px 8px 4px !important;
+    padding: 5px 8px 2px !important;
   }
 
   .jc-tear-line {
-    margin: 3px 0 !important;
+    margin: 2px 0 !important;
   }
 
   .jc-internal-heading {
-    margin-bottom: 3px !important;
+    margin-bottom: 2px !important;
     font-size: 11.5px !important;
   }
 
   .jc-table {
-    margin-bottom: 3px !important;
+    margin-bottom: 2px !important;
     font-size: 9.8px !important;
   }
 
   .jc-table th,
   .jc-table td {
-    padding: 4.5px 4px !important;
+    padding: 2.2px 3px !important;
   }
 
   .jc-table input {
-    font-size: 9.8px !important;
-    padding: 1px !important;
+    font-size: 13px !important;
+    padding: 0 !important;
   }
 
   .jc-footnote {
     font-size: 8.8px !important;
-    margin-bottom: 3px !important;
+    margin-bottom: 2px !important;
   }
 
   .jc-wa-heading {
-    margin: 2px 0 !important;
+    margin: 1.5px 0 !important;
     font-size: 10.5px !important;
   }
 
   .wa-remarks-wrap textarea {
-    font-size: 10px !important;
-    min-height: 36px !important;
+    font-size: 28px !important;
+    line-height: 1.08 !important;
+    height: 56px !important;
+    min-height: 56px !important;
+    padding: 0 !important;
+  }
+
+  .jc-tech-field input {
+    font-size: 14px !important;
   }
 
   .jc-footer-sigs {
-    padding-top: 4px !important;
+    padding-top: 2px !important;
   }
 
   .jc-cust-sig-bottom {
-    padding-top: 12px !important;
+    padding-top: 5px !important;
   }
 
   .maroon-th,
