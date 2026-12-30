@@ -2126,6 +2126,19 @@ body {
   box-shadow: 0 0 0 3px rgba(15, 15, 15, 0.07);
 }
 
+.quot-item-row-nums input::-webkit-outer-spin-button,
+.quot-item-row-nums input::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
 .quot-item-calc {
   font-size: 11px;
   padding-left: 29px;

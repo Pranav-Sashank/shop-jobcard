@@ -2159,11 +2159,11 @@
       <div class="quot-item-row-nums">
         <div class="quot-mini-field">
           <label>Qty</label>
-          <input type="number" class="q-qty" min="1" step="1" value="1" placeholder="1" />
+          <input type="text" inputmode="numeric" class="q-qty" value="1" placeholder="1" autocomplete="off" />
         </div>
         <div class="quot-mini-field">
           <label>Rate (Incl. GST)</label>
-          <input type="number" class="q-rate-incl" min="0" step="0.01" placeholder="e.g. 18900" />
+          <input type="text" inputmode="decimal" class="q-rate-incl" placeholder="e.g. 18900" autocomplete="off" />
         </div>
         <div class="quot-mini-field">
           <label>GST %</label>
