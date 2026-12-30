@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Lakshmi Sahasra Tyre Zone - Job Card</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261220_04" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261230_09" />
 </head>
 <body>
   <header class="topbar no-print">
@@ -14,6 +14,7 @@
         <button class="tab-btn active" data-tab="jobcard" type="button">Job Card</button>
         <button class="tab-btn" data-tab="eod" type="button">EOD Update</button>
         <button class="tab-btn" data-tab="history" type="button">Saved Cards</button>
+        <button class="tab-btn" data-tab="quotation" type="button">Quotation</button>
       </nav>
     </div>
     <div class="topbar-right">
@@ -696,6 +697,196 @@
     </section>
   </main>
 
-  <script src="/static/app.js?v=20261220_08"></script>
+  <!-- TAB 4: ENTER QUOTATION -->
+  <main id="tab-quotation" class="tab-panel">
+    <div class="quotation-workspace">
+      <!-- LEFT: QUOTATION ENTRY FORM -->
+      <section class="card quot-form-card no-print">
+        <div class="panel-header">
+          <div>
+            <h2>Enter Quotation</h2>
+            <p class="muted">Enter GST-inclusive rates; taxable rate, SGST, CGST, rounding, and words calculate live.</p>
+          </div>
+          <div class="toolbar-group">
+            <button id="btnQuotNew" class="btn btn-sm" type="button">New / Clear</button>
+          </div>
+        </div>
+
+        <div class="quot-meta-grid">
+          <div class="field">
+            <div class="label-with-action">
+              <label for="quotNoInput">Quotation No</label>
+              <button id="btnSuggestQuotNo" type="button" class="link-btn">Use Next</button>
+            </div>
+            <input id="quotNoInput" type="text" class="uppercase-input" placeholder="Q-1" title="Quotation Number" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="quotDate">Date</label>
+            <input id="quotDate" type="date" />
+          </div>
+          <div class="field">
+            <label for="quotName">Customer Name</label>
+            <input id="quotName" type="text" class="uppercase-input" placeholder="e.g. ACHANTA PARVATHI" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="quotVehicleNo">Vehicle Number</label>
+            <input id="quotVehicleNo" type="text" class="uppercase-input" placeholder="e.g. AP37TE5445" autocomplete="off" />
+          </div>
+          <div class="field quot-span-2">
+            <label for="quotCareOf">Address</label>
+            <input id="quotCareOf" type="text" class="uppercase-input" placeholder="e.g. ANAKAPALLI" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="quot-items-section">
+          <div class="sub-label-row">
+            <span class="sub-label" style="margin:0;">Product Items (Rate Incl. GST &amp; individual GST%)</span>
+            <span class="muted" id="quotGstSplitHint">Split: SGST 9% + CGST 9%</span>
+          </div>
+          <div id="quotItemsForm" class="quot-items-form"></div>
+          <div class="quot-add-row">
+            <button id="btnQuotAddItem" class="btn btn-sm" type="button">+ Add Product</button>
+          </div>
+        </div>
+
+        <div class="quot-terms-inputs">
+          <div class="sub-label">Terms &amp; Conditions</div>
+          <input id="quotTerm1" type="text" value="Delivery against Payment only at Anakapalli" placeholder="Term 1" />
+          <input id="quotTerm2" type="text" value="Validity for 7 days only" placeholder="Term 2" />
+          <input id="quotTerm3" type="text" value="" placeholder="Term 3 (optional)" />
+        </div>
+
+        <div id="quotSummaryBox" class="quot-summary-box">
+          <div class="quot-summary-top">
+            <span>Grand Total</span>
+            <strong id="quotFormGrandTotal">₹ 0</strong>
+          </div>
+          <div id="quotFormWords" class="muted">Zero Rupees and No Paise</div>
+        </div>
+
+        <div id="quotWarningBanner" class="result-banner error hidden"></div>
+
+        <div class="quot-sheet-actions">
+          <button id="btnQuotPrint" class="btn btn-primary" type="button">Print Quotation (No Stamp)</button>
+          <button id="btnQuotDownload" class="btn" type="button">Download Signed PDF</button>
+          <button id="btnQuotShare" class="btn" type="button">Share Signed PDF</button>
+        </div>
+
+        <div class="quot-recent-wrap">
+          <div class="sub-label-row">
+            <span class="sub-label" style="margin:0;">Saved Quotations (Qotations)</span>
+            <button id="btnQuotRefreshList" class="btn btn-xs" type="button">Refresh</button>
+          </div>
+          <div class="table-wrap" style="max-height:220px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>No.</th>
+                  <th>Date</th>
+                  <th>Name / Vehicle</th>
+                  <th>Total</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="quotRecentTableBody">
+                <tr><td colspan="5" class="empty-cell">No quotations saved yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- PRINTABLE QUOTATION SHEET (Hidden on screen; shown only when printing) -->
+      <div class="quot-preview-col">
+        <section id="quotationSheet" class="quotation-sheet">
+          <div>
+            <header class="qs-header">
+              <div class="qs-logo-wrap">
+                <img src="/static/assets/mrf_logo_letterhead.png" alt="MRF T&amp;S Logo" class="qs-logo-img" />
+              </div>
+              <div class="qs-shop-info">
+                <div class="qs-shop-name">LAKSHMI SAHASRA TYRE ZONE</div>
+                <div class="qs-double-rule"></div>
+                <div class="qs-shop-sub">MRF TYRES AND SERVICE FRANCHISE</div>
+                <div class="qs-shop-addr">12-4-102/2,Pudimadaka Road, Near Visakha Dairy Zonal Office, Anakapalli - 531 001</div>
+                <div class="qs-shop-contact"><strong>GSTIN : 37DOXPK8524R1ZL Mobile :</strong> 92470 26666, <strong>Email :</strong> mrfakp@gmail.com</div>
+              </div>
+            </header>
+
+            <div class="qs-title">QUOTATION</div>
+            <div class="qs-date-row"><span class="qs-date-lbl">Date:</span>&nbsp;&nbsp;<span id="qsDate"></span></div>
+
+            <div class="qs-customer-block">
+              <div id="qsName" class="qs-cust-name"></div>
+              <div id="qsVehicleNo" class="qs-cust-line"></div>
+              <div id="qsCareOf" class="qs-cust-line"></div>
+            </div>
+
+            <table class="qs-table">
+              <thead>
+                <tr>
+                  <th style="width:4.5%;">No</th>
+                  <th style="width:30%;">Description</th>
+                  <th style="width:5%;">Qty</th>
+                  <th style="width:10%;">Rate</th>
+                  <th style="width:6%;">GST%</th>
+                  <th style="width:11.5%;">Amount</th>
+                  <th style="width:11%;"><span id="qsSgstHdr" class="qs-tax-hdr">SGST@9%</span></th>
+                  <th style="width:11%;"><span id="qsCgstHdr" class="qs-tax-hdr">CGST@9%</span></th>
+                  <th style="width:11%;">Total</th>
+                </tr>
+              </thead>
+              <tbody id="qsTableBody"></tbody>
+              <tfoot>
+                <tr class="qs-rounded-row">
+                  <td></td>
+                  <td style="text-align:center;">Rounded</td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td id="qsRoundedVal" class="qs-num"></td>
+                </tr>
+                <tr class="qs-total-row">
+                  <td colspan="6"></td>
+                  <td colspan="2" style="text-align:center;">Total</td>
+                  <td id="qsGrandTotalBox" class="qs-total-box">0.00</td>
+                </tr>
+              </tfoot>
+            </table>
+
+            <div class="qs-in-words">
+              <span class="qs-in-words-lbl">In words</span>
+              <span id="qsAmountWords">Zero Rupees and No Paise</span>
+            </div>
+
+            <div class="qs-terms">
+              <div class="qs-terms-title">Terms &amp; Conditions</div>
+              <div class="qs-term-line"><span>1</span><span id="qsTerm1">Delivery against Payment only at Anakapalli</span></div>
+              <div class="qs-term-line"><span>2</span><span id="qsTerm2">Validity for 7 days only</span></div>
+              <div class="qs-term-line"><span>3</span><span id="qsTerm3"></span></div>
+            </div>
+          </div>
+
+          <div class="qs-bottom-grid">
+            <div class="qs-bank-block">
+              <div>LAKSHMI SAHASRA TYRE ZONE</div>
+              <div>STATE BANK OF INDIA</div>
+              <div>A/C NO . 35583365208</div>
+              <div>IFSC-SBIN0000805</div>
+            </div>
+            <div class="qs-sign-block">
+              <div class="qs-for-line">For LAKSHMI SAHASRA TYRE ZONE</div>
+              <div class="qs-mgr-line">MANAGER / PROPRIETOR</div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script src="/static/app.js?v=20261230_09"></script>
 </body>
 </html>

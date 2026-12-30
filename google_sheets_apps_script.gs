@@ -7,6 +7,7 @@
 const API_SECRET = ""; // Optional: set a shared password here and enter the same in the app's Google Sheet settings.
 const PRIMARY_SHEET = "Sheet1";
 const MATCHED_SHEET = "JAN-15 Visits (Matched)";
+const QUOTATIONS_SHEET = "Qotations";
 
 function jsonOut(obj) {
   return ContentService
@@ -129,6 +130,31 @@ function doGet(e) {
         tail: tailRows
       });
     }
+    if (params.action === "quotationsTail") {
+      const qws = ss.getSheetByName(QUOTATIONS_SHEET) || ss.getSheetByName("Quotations");
+      if (!qws) {
+        return jsonOut({
+          ok: true,
+          mode: "quotations_tail",
+          sheet: QUOTATIONS_SHEET,
+          last_row: 1,
+          quotation_nos: []
+        });
+      }
+      const qLast = qws.getLastRow();
+      const qNos = qLast >= 2
+        ? qws.getRange(2, 2, qLast - 1, 1).getValues().map(function (row) {
+            return String(row[0] === null || row[0] === undefined ? "" : row[0]).trim();
+          }).filter(function (v) { return v !== ""; })
+        : [];
+      return jsonOut({
+        ok: true,
+        mode: "quotations_tail",
+        sheet: qws.getName(),
+        last_row: qLast,
+        quotation_nos: qNos
+      });
+    }
     const s2 = ss.getSheetByName(MATCHED_SHEET);
     return jsonOut({
       ok: true,
@@ -159,6 +185,12 @@ function doPost(e) {
     }
     if (action === "delete") {
       return jsonOut(handleDelete(ss, tz, body));
+    }
+    if (action === "saveQuotation") {
+      return jsonOut(handleSaveQuotation(ss, tz, body.payload || {}));
+    }
+    if (action === "deleteQuotation") {
+      return jsonOut(handleDeleteQuotation(ss, body.payload || body));
     }
     return jsonOut({ ok: false, error: "Unknown action: " + action });
   } catch (err) {
@@ -339,4 +371,141 @@ function handleDelete(ss, tz, body) {
   }
 
   return { ok: true, deleted_row: rowNum, sheet: sheetName };
+}
+
+function getOrCreateQuotationsSheet(ss) {
+  let ws = ss.getSheetByName(QUOTATIONS_SHEET) || ss.getSheetByName("Quotations");
+  if (!ws) {
+    ws = ss.insertSheet(QUOTATIONS_SHEET);
+    ws.setFrozenRows(1);
+    const headers = [
+      "Sr. No.", "Quotation No", "Date", "Customer Name", "Vehicle Number", "Address",
+      "Product Description", "Package", "Qty", "Rate (Incl. GST)", "GST %",
+      "Rate (Excl. GST)", "Amount", "SGST", "CGST", "Rounded", "Total",
+      "Amount In Words", "Items Breakdown", "Action"
+    ];
+    const hdrRange = ws.getRange(1, 1, 1, headers.length);
+    hdrRange.setValues([headers]);
+    hdrRange.setFontWeight("bold");
+    hdrRange.setBackground("#8b1313");
+    hdrRange.setFontColor("#ffffff");
+  }
+  return ws;
+}
+
+function handleSaveQuotation(ss, tz, p) {
+  const ws = getOrCreateQuotationsSheet(ss);
+  const qNo = String(p.quotation_no || "").trim();
+  const lastRow = Math.max(ws.getLastRow(), 1);
+  let targetRow = null;
+  if (qNo && lastRow >= 2) {
+    const qCol = ws.getRange(2, 2, lastRow - 1, 1).getValues();
+    for (let i = 0; i < qCol.length; i++) {
+      if (String(qCol[i][0] || "").trim() === qNo) {
+        targetRow = i + 2;
+        break;
+      }
+    }
+  }
+  if (!targetRow) {
+    targetRow = lastRow + 1;
+  }
+
+  const rowValues = [
+    targetRow - 1,
+    qNo,
+    parseDateValue(p.date_iso, tz),
+    String(p.name || "").trim().toUpperCase(),
+    String(p.vehicle_no || "").trim().toUpperCase(),
+    String(p.address || p.care_of || "").trim().toUpperCase(),
+    String(p.description_summary || "").trim().toUpperCase(),
+    String(p.package_summary || "").trim().toUpperCase(),
+    parseNumOrText(p.total_qty),
+    parseNumOrText(p.rate_incl_summary),
+    String(p.gst_pct_summary || (p.gst_pct !== undefined && p.gst_pct !== null ? p.gst_pct + "%" : "18%")),
+    parseNumOrText(p.rate_excl_summary),
+    parseNumOrText(p.subtotal_amount),
+    parseNumOrText(p.sgst_total),
+    parseNumOrText(p.cgst_total),
+    parseNumOrText(p.rounded),
+    parseNumOrText(p.grand_total),
+    String(p.amount_words || "").trim(),
+    String(p.items_breakdown || "").trim(),
+    String(p.action_type || "PRINT").trim().toUpperCase()
+  ];
+
+  const rowRange = ws.getRange(targetRow, 1, 1, rowValues.length);
+  ws.getRange(targetRow, 2).setNumberFormat("@");
+  rowRange.setValues([rowValues]);
+  rowRange.setFontFamily("Calibri").setFontSize(10).setVerticalAlignment("middle");
+  rowRange.setBorder(true, true, true, true, true, true, "#e0e0e4", SpreadsheetApp.BorderStyle.SOLID);
+  ws.setRowHeight(targetRow, 28);
+
+  ws.getRange(targetRow, 1, 1, 3).setHorizontalAlignment("center");
+  ws.getRange(targetRow, 2).setFontWeight("bold");
+  ws.getRange(targetRow, 3).setNumberFormat("dd-mmm-yyyy");
+  ws.getRange(targetRow, 4).setFontWeight("bold");
+  ws.getRange(targetRow, 5).setHorizontalAlignment("center");
+  ws.getRange(targetRow, 7).setWrap(true);
+  ws.getRange(targetRow, 8, 1, 2).setHorizontalAlignment("center");
+  ws.getRange(targetRow, 10).setHorizontalAlignment("right").setNumberFormat("#,##0.00");
+  ws.getRange(targetRow, 11).setHorizontalAlignment("center");
+  ws.getRange(targetRow, 12, 1, 6).setHorizontalAlignment("right").setNumberFormat("#,##0.00");
+  ws.getRange(targetRow, 17).setFontWeight("bold").setFontColor("#8b1313");
+  ws.getRange(targetRow, 18, 1, 2).setWrap(true);
+  ws.getRange(targetRow, 20).setHorizontalAlignment("center").setFontWeight("bold");
+
+  return {
+    ok: true,
+    action: "saved_quotation",
+    row_num: targetRow,
+    quotation_no: qNo,
+    sheet: ws.getName()
+  };
+}
+
+function handleDeleteQuotation(ss, p) {
+  const ws = ss.getSheetByName(QUOTATIONS_SHEET) || ss.getSheetByName("Quotations");
+  if (!ws) {
+    return { ok: true, already_absent: true, deleted_row: null, sheet: QUOTATIONS_SHEET };
+  }
+  const qNo = String(p.quotation_no || "").trim();
+  const reqRow = Number(p.row_num || 0);
+  const lastRow = ws.getLastRow();
+  let targetRow = null;
+
+  if (qNo && lastRow >= 2) {
+    const qCol = ws.getRange(2, 2, lastRow - 1, 1).getValues();
+    for (let i = 0; i < qCol.length; i++) {
+      if (String(qCol[i][0] || "").trim() === qNo) {
+        targetRow = i + 2;
+        break;
+      }
+    }
+  } else if (reqRow >= 2 && reqRow <= lastRow) {
+    targetRow = reqRow;
+  }
+
+  if (!targetRow) {
+    return { ok: true, already_absent: true, deleted_row: null, quotation_no: qNo, sheet: ws.getName() };
+  }
+
+  ws.deleteRow(targetRow);
+  const newLast = ws.getLastRow();
+  if (newLast >= targetRow) {
+    const count = newLast - targetRow + 1;
+    const srArr = [];
+    for (let i = 0; i < count; i++) {
+      srArr.push([(targetRow + i) - 1]);
+    }
+    ws.getRange(targetRow, 1, count, 1).setValues(srArr);
+  }
+
+  return {
+    ok: true,
+    action: "deleted_quotation",
+    deleted_row: targetRow,
+    quotation_no: qNo,
+    sheet: ws.getName()
+  };
 }

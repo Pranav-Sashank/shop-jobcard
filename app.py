@@ -15,7 +15,12 @@ from pydantic import BaseModel, Field
 
 from db import ShopDatabase
 from excel_service import BaseSheetService, ExcelService, normalize_phone
-from export_service import generate_jobcard_excel, generate_jobcard_pdf
+from export_service import (
+    compute_quotation_totals,
+    generate_jobcard_excel,
+    generate_jobcard_pdf,
+    generate_quotation_pdf,
+)
 from sheets_service import GoogleSheetService
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -68,6 +73,33 @@ async def disable_static_cache(request: Request, call_next):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
     return response
+
+
+_ALLOWED_FONT_FILES: dict[str, str] = {
+    "arialn": "ARIALN.TTF",
+    "arialnb": "ARIALNB.TTF",
+    "arial": "arial.ttf",
+    "arialbd": "arialbd.ttf",
+    "impact": "impact.ttf",
+    "comicbd": "comicbd.ttf",
+    "cambria": "cambria.ttc",
+    "cambriab": "cambriab.ttf",
+}
+
+
+@app.get("/api/fonts/{font_key}")
+def get_letterhead_font(font_key: str) -> FileResponse:
+    fname = _ALLOWED_FONT_FILES.get(font_key.lower())
+    if not fname:
+        raise HTTPException(status_code=404, detail="Font not found")
+    fpath = Path(r"C:\Windows\Fonts") / fname
+    if not fpath.exists():
+        raise HTTPException(status_code=404, detail="Font file missing")
+    return FileResponse(
+        path=str(fpath),
+        media_type="font/ttf",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 class JobCardPayload(BaseModel):
@@ -149,6 +181,33 @@ class DeleteExcelPayload(BaseModel):
 class GsheetConfigPayload(BaseModel):
     webapp_url: str = ""
     token: str = ""
+
+
+class QuotationItemPayload(BaseModel):
+    description: str = ""
+    variant: str = "TYRE"
+    qty: float | int = 0
+    rate_incl_gst: float | int = 0
+    gst_pct: float | None = None
+
+
+class QuotationPayload(BaseModel):
+    id: int | None = None
+    quotation_no: str = ""
+    date_iso: str = ""
+    name: str = ""
+    vehicle_no: str = ""
+    address: str = ""
+    care_of: str = ""
+    gst_pct: float = 18.0
+    items: list[QuotationItemPayload] = Field(default_factory=list)
+    terms: list[str] = Field(default_factory=lambda: [
+        "Delivery against Payment only at Anakapalli",
+        "Validity for 7 days only",
+        "",
+    ])
+    action_type: str = "PRINT"
+    include_stamp: bool = False
 
 
 @app.get("/")
@@ -242,6 +301,21 @@ def sync_gsheet_now() -> dict[str, Any]:
     try:
         if is_gsheet_mode():
             info = gsheet.sync_now()
+            for q in db.list_unsynced_quotations():
+                calc = compute_quotation_totals(q)
+                res = gsheet.save_quotation({
+                    **q,
+                    "gst_pct_summary": calc["gst_summary"],
+                    "description_summary": calc["description_summary"],
+                    "package_summary": calc["package_summary"],
+                    "rate_incl_summary": calc["rate_incl_summary"],
+                    "rate_excl_summary": calc["rate_excl_summary"],
+                    "items_breakdown": calc["items_breakdown"],
+                })
+                if res.get("row_num"):
+                    db.update_quotation_gsheet_row(q["quotation_no"], int(res["row_num"]))
+                elif res.get("needs_script_update"):
+                    break
             return {"ok": True, "source_mode": "gsheet", **info}
         excel._ensure_loaded(force=True)
         return {"ok": True, "source_mode": "excel", **excel.get_status()}
@@ -829,4 +903,220 @@ def export_excel(payload: JobCardPayload) -> Response:
         content=xlsx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="JobCard_{safe_jno}.xlsx"'},
+    )
+
+
+@app.get("/api/quotations")
+def list_quotations(check_sheet: bool = True) -> dict[str, Any]:
+    local_items = db.list_quotations(limit=200)
+    sheet_qnos: list[str] = []
+    if check_sheet and is_gsheet_mode():
+        try:
+            q_info = gsheet.get_fast_next_quotation_no()
+            sheet_qnos = q_info.get("quotation_nos") or []
+        except Exception:
+            sheet_qnos = []
+    last_qno, next_qno = _resolve_next_quotation_no(sheet_qnos, local_items)
+    return {
+        "items": local_items[:100],
+        "last_quotation_no": last_qno,
+        "next_quotation_no": next_qno,
+        "warning": gsheet.quotation_sync_warning if is_gsheet_mode() else "",
+    }
+
+
+def _split_num_series(val: str) -> tuple[str, int] | None:
+    s = str(val or "").strip()
+    if not s:
+        return None
+    m = re.fullmatch(r"^(.*?)(\d+)$", s)
+    if not m:
+        return None
+    return m.group(1), int(m.group(2))
+
+
+def _resolve_next_quotation_no(
+    sheet_qnos: list[str] | None = None,
+    local_items: list[dict[str, Any]] | None = None,
+) -> tuple[str, str]:
+    items = local_items if local_items is not None else db.list_quotations(limit=500)
+    combined: list[str] = list(sheet_qnos or [])
+    for it in items:
+        qno = str(it.get("quotation_no") or "").strip()
+        if qno:
+            combined.append(qno)
+
+    if not combined:
+        return "", "Q-1"
+
+    known = set(combined)
+    series = "Q-"
+    for val in reversed(combined):
+        parsed = _split_num_series(val)
+        if parsed:
+            series = parsed[0] or "Q-"
+            break
+
+    nums = []
+    for val in known:
+        parsed = _split_num_series(val)
+        if parsed and parsed[0].upper() == series.upper():
+            nums.append(parsed[1])
+            # Preserve exact case of series found in sheet/DB
+            if parsed[0]:
+                series = parsed[0]
+
+    last_num = max(nums) if nums else 0
+    last_qno = f"{series}{last_num}" if last_num else combined[-1]
+    next_num = last_num + 1
+    while any(k.upper() == f"{series}{next_num}".upper() for k in known):
+        next_num += 1
+    return last_qno, f"{series}{next_num}"
+
+
+@app.get("/api/next-quotation-no")
+def get_next_quotation_no() -> dict[str, Any]:
+    """Fetch the latest next Quotation No directly from the live Google Sheet Qotations tab."""
+    sheet_qnos: list[str] = []
+    apps_script_outdated = False
+    if is_gsheet_mode():
+        try:
+            q_info = gsheet.get_fast_next_quotation_no()
+            sheet_qnos = q_info.get("quotation_nos") or []
+            apps_script_outdated = bool(q_info.get("apps_script_outdated"))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Could not read Qotations sheet: {exc}") from exc
+    last_qno, next_qno = _resolve_next_quotation_no(sheet_qnos)
+    return {
+        "last_quotation_no": last_qno,
+        "next_quotation_no": next_qno,
+        "sheet_count": len(sheet_qnos),
+        "apps_script_outdated": apps_script_outdated,
+    }
+
+
+@app.post("/api/quotations")
+def save_quotation(payload: QuotationPayload) -> dict[str, Any]:
+    raw = payload.model_dump()
+    if not raw["date_iso"]:
+        raw["date_iso"] = dt.date.today().isoformat()
+    calc = compute_quotation_totals(raw)
+    if not calc["items"]:
+        raise HTTPException(status_code=400, detail="Enter at least one quotation product item before saving.")
+
+    q_no = str(raw.get("quotation_no") or "").strip() or db.get_next_quotation_no()
+    addr_val = str(raw.get("address") or raw.get("care_of") or "").strip().upper()
+    record = {
+        "id": raw.get("id"),
+        "quotation_no": q_no,
+        "date_iso": raw["date_iso"],
+        "name": str(raw.get("name") or "").strip().upper(),
+        "vehicle_no": str(raw.get("vehicle_no") or "").strip().upper(),
+        "care_of": addr_val,
+        "address": addr_val,
+        "gst_pct": calc["gst_pct"],
+        "items": calc["items"],
+        "total_qty": calc["total_qty"],
+        "subtotal_amount": calc["subtotal_amount"],
+        "sgst_total": calc["sgst_total"],
+        "cgst_total": calc["cgst_total"],
+        "rounded": calc["rounded"],
+        "grand_total": calc["grand_total"],
+        "amount_words": calc["amount_words"],
+        "terms": raw.get("terms") or [],
+        "action_type": str(raw.get("action_type") or "PRINT").strip().upper(),
+    }
+
+    sheet_res = None
+    warning = ""
+    if is_gsheet_mode():
+        sheet_payload = {
+            **record,
+            "gst_pct_summary": calc["gst_summary"],
+            "description_summary": calc["description_summary"],
+            "package_summary": calc["package_summary"],
+            "rate_incl_summary": calc["rate_incl_summary"],
+            "rate_excl_summary": calc["rate_excl_summary"],
+            "items_breakdown": calc["items_breakdown"],
+        }
+        try:
+            sheet_res = gsheet.save_quotation(sheet_payload)
+            if sheet_res.get("row_num"):
+                record["gsheet_row"] = sheet_res["row_num"]
+            elif sheet_res.get("warning"):
+                warning = str(sheet_res["warning"])
+        except Exception as exc:
+            warning = f"Saved locally, Google Sheet sync failed: {exc}"
+        if not warning and gsheet.quotation_sync_warning:
+            warning = gsheet.quotation_sync_warning
+
+    saved = db.save_quotation(record)
+    msg = (
+        f"Saved Quotation {saved['quotation_no']} ({saved['action_type']}) to Qotations row {saved['gsheet_row']}."
+        if saved.get("gsheet_row")
+        else f"Saved Quotation {saved['quotation_no']} locally."
+    )
+    local_next = _resolve_next_quotation_no()[1]
+    return {
+        "ok": True,
+        "quotation": saved,
+        "next_quotation_no": local_next,
+        "sheet_result": sheet_res,
+        "warning": warning,
+        "message": msg,
+    }
+
+
+@app.delete("/api/quotations/{qid}")
+def delete_quotation(qid: int) -> dict[str, Any]:
+    existing = db.get_quotation_by_id(qid)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Quotation not found")
+
+    deleted_row: int | None = None
+    warning = ""
+    if is_gsheet_mode():
+        try:
+            sheet_res = gsheet.delete_quotation(
+                existing.get("quotation_no", ""),
+                row_num=existing.get("gsheet_row"),
+            )
+            if sheet_res.get("deleted_row"):
+                deleted_row = int(sheet_res["deleted_row"])
+                db.sync_deleted_quotation_row(deleted_row)
+            elif sheet_res.get("warning"):
+                warning = str(sheet_res["warning"])
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Google Sheet delete failed: {exc}") from exc
+
+    db.delete_quotation(qid)
+    qno = existing.get("quotation_no") or f"#{qid}"
+    if deleted_row:
+        msg = f"Deleted Quotation {qno} (Qotations row {deleted_row})."
+    elif warning:
+        msg = f"Deleted Quotation {qno} locally."
+    else:
+        msg = f"Deleted Quotation {qno}."
+    return {
+        "ok": True,
+        "deleted_id": qid,
+        "quotation_no": qno,
+        "deleted_row": deleted_row,
+        "next_quotation_no": db.get_next_quotation_no(),
+        "warning": warning,
+        "message": msg,
+    }
+
+
+@app.post("/api/quotations/pdf")
+def export_quotation_pdf(payload: QuotationPayload) -> Response:
+    data = payload.model_dump()
+    if not data["date_iso"]:
+        data["date_iso"] = dt.date.today().isoformat()
+    pdf_bytes = generate_quotation_pdf(data, include_stamp=bool(payload.include_stamp))
+    safe_qno = "".join(c for c in (data.get("quotation_no") or "quotation") if c.isalnum() or c in ("-", "_")) or "quotation"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="Quotation_{safe_qno}.pdf"'},
     )

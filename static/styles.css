@@ -1974,6 +1974,579 @@ body {
   border-color: #18181b;
 }
 
+/* QUOTATION TAB */
+.quotation-workspace {
+  display: block;
+  max-width: 740px;
+  margin: 0 auto;
+}
+
+.quot-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.quot-span-2 {
+  grid-column: span 2;
+}
+
+@media (max-width: 540px) {
+  .quot-meta-grid {
+    grid-template-columns: 1fr;
+  }
+  .quot-span-2 {
+    grid-column: span 1;
+  }
+}
+
+.quot-items-section {
+  margin-bottom: 14px;
+}
+
+.quot-items-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quot-item-card {
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  animation: panelReveal 0.2s var(--ease-buttery) both;
+}
+
+.quot-item-row-top {
+  display: grid;
+  grid-template-columns: 22px 1.6fr 1.15fr auto;
+  gap: 7px;
+  align-items: center;
+}
+
+.quot-item-row-nums {
+  display: grid;
+  grid-template-columns: 76px 1fr 84px;
+  gap: 8px;
+  padding-left: 29px;
+  align-items: end;
+}
+
+.quot-mini-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quot-mini-field label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.q-remove-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--maroon);
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.q-remove-btn:hover {
+  background: var(--maroon);
+  border-color: var(--maroon);
+  color: #ffffff;
+}
+
+.quot-add-row {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-start;
+}
+
+@media (max-width: 600px) {
+  .quot-item-row-top {
+    grid-template-columns: 22px 1fr auto;
+  }
+  .quot-item-row-nums {
+    grid-template-columns: 1fr 1fr 1fr;
+    padding-left: 0;
+  }
+}
+
+.quot-item-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  background: var(--text);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.quot-item-row-top input,
+.quot-item-row-top select,
+.quot-item-row-nums input,
+.quot-item-row-nums select {
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+  width: 100%;
+}
+
+.quot-item-row-top input:focus,
+.quot-item-row-top select:focus,
+.quot-item-row-nums input:focus,
+.quot-item-row-nums select:focus,
+.quot-terms-inputs input:focus {
+  outline: none;
+  border-color: var(--text);
+  box-shadow: 0 0 0 3px rgba(15, 15, 15, 0.07);
+}
+
+.quot-item-calc {
+  font-size: 11px;
+  padding-left: 29px;
+  min-height: 15px;
+}
+
+/* Share Modal */
+.share-box {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.22);
+  width: min(680px, 94vw);
+  max-height: 92vh;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: modalPopIn 0.24s var(--ease-buttery) both;
+}
+
+.share-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.share-header h3 {
+  margin: 0 0 2px;
+  font-size: 16px;
+}
+
+.share-preview-wrap {
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #f4f4f5;
+  height: 360px;
+}
+
+.share-pdf-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+
+.share-native-hint {
+  font-size: 11.5px;
+}
+
+.share-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .share-actions-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.quot-terms-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.quot-terms-inputs input {
+  padding: 7px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  font-size: 12px;
+  background: var(--surface);
+}
+
+.quot-summary-box {
+  background: var(--surface-subtle);
+  border: 1.5px solid var(--text);
+  border-radius: var(--radius-md);
+  padding: 11px 14px;
+  margin-bottom: 12px;
+}
+
+.quot-summary-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+  margin-bottom: 3px;
+}
+
+.quot-summary-top strong {
+  font-size: 18px;
+  color: var(--maroon);
+}
+
+.quot-sheet-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 640px) {
+  .quot-sheet-actions {
+    grid-template-columns: 1fr;
+  }
+}
+
+.quot-sheet-actions .btn {
+  padding: 9px 14px;
+}
+
+.quot-recent-wrap {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.quot-preview-col {
+  display: none;
+}
+
+/* Exact Windows fonts served for Quotation letterhead & body print parity */
+@font-face {
+  font-family: "ShopArialNarrow";
+  src: local("Arial Narrow"), url("/api/fonts/arialn") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "ShopArialNarrow";
+  src: local("Arial Narrow Bold"), url("/api/fonts/arialnb") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "ShopImpact";
+  src: local("Impact"), url("/api/fonts/impact") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "ShopArial";
+  src: local("Arial"), url("/api/fonts/arial") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "ShopArial";
+  src: local("Arial Bold"), url("/api/fonts/arialbd") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "ShopComic";
+  src: local("Comic Sans MS Bold"), local("Comic Sans MS"), url("/api/fonts/comicbd") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "ShopCambria";
+  src: local("Cambria"), url("/api/fonts/cambria") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "ShopCambria";
+  src: local("Cambria Bold"), url("/api/fonts/cambriab") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+}
+
+/* Printable Quotation Sheet matching PDF format */
+.quotation-sheet {
+  background: #ffffff;
+  color: #111111;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  padding: 28px 34px 36px;
+  min-height: 980px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-family: "ShopCambria", "Cambria", "Times New Roman", Times, serif;
+}
+
+.qs-header {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 34px;
+  min-height: 110px;
+}
+
+.qs-logo-wrap {
+  position: relative;
+  z-index: 3;
+  background: #ffffff;
+  padding: 0 5px;
+  margin-left: -4px;
+  flex-shrink: 0;
+}
+
+.qs-logo-img {
+  width: 72px;
+  height: auto;
+  display: block;
+}
+
+.qs-shop-info {
+  position: relative;
+  text-align: right;
+  font-size: 12px;
+  line-height: 1.28;
+  padding-top: 28px;
+  flex: 1;
+  min-width: 0;
+}
+
+.qs-shop-name {
+  font-family: "ShopArialNarrow", "Arial Narrow", sans-serif;
+  font-size: 25px;
+  font-weight: 700;
+  color: #cc2424;
+  letter-spacing: 0.1px;
+  line-height: 1.04;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.qs-double-rule {
+  position: relative;
+  z-index: 1;
+  height: 3.5px;
+  border-top: 1.8px solid #cc2424;
+  border-bottom: 0.75px solid #7a7a7a;
+  margin: 5px -20mm 5px -60mm;
+}
+
+.qs-shop-sub {
+  font-family: "ShopImpact", "Impact", "Arial Narrow", sans-serif;
+  font-weight: 400;
+  font-size: 15.8px;
+  letter-spacing: 0.2px;
+  color: #111111;
+  margin-bottom: 2px;
+  white-space: nowrap;
+}
+
+.qs-shop-addr {
+  font-family: "ShopArialNarrow", "Arial Narrow", sans-serif;
+  font-size: 13.2px;
+  color: #111111;
+  white-space: nowrap;
+}
+
+.qs-shop-contact {
+  font-family: "ShopArial", "Arial", sans-serif;
+  font-size: 11.8px;
+  color: #111111;
+  white-space: nowrap;
+}
+
+.qs-title {
+  text-align: center;
+  font-family: "ShopComic", "Comic Sans MS", sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  margin-bottom: 8px;
+}
+
+.qs-date-row {
+  text-align: right;
+  font-family: "ShopCambria", "Cambria", "Times New Roman", serif;
+  font-size: 13px;
+  margin-bottom: 18px;
+}
+
+.qs-date-lbl {
+  font-family: "ShopComic", "Comic Sans MS", sans-serif;
+  font-weight: 700;
+}
+
+.qs-customer-block {
+  text-align: center;
+  margin-bottom: 18px;
+  min-height: 54px;
+}
+
+.qs-cust-name {
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+.qs-cust-line {
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.qs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  table-layout: fixed;
+  margin-bottom: 14px;
+}
+
+.qs-table th,
+.qs-table td {
+  border: 1px solid #111111;
+  padding: 3.5px 5px;
+  height: 22px;
+}
+
+.qs-table thead th {
+  font-weight: 500;
+  text-align: center;
+  border-bottom: 3px double #111111;
+  padding: 5px 3px;
+}
+
+.qs-tax-hdr {
+  text-decoration: underline;
+}
+
+.qs-num {
+  text-align: right;
+}
+
+.qs-center {
+  text-align: center;
+}
+
+.qs-total-row td {
+  border: none !important;
+  padding-top: 5px;
+}
+
+.qs-total-row td.qs-total-box {
+  border: 1.5px solid #111111 !important;
+  text-align: right;
+  font-weight: 700;
+  font-size: 13px;
+  padding: 4px 6px;
+}
+
+.qs-in-words {
+  display: flex;
+  gap: 24px;
+  font-size: 13px;
+  margin: 10px 0 20px 14px;
+}
+
+.qs-in-words-lbl {
+  white-space: nowrap;
+}
+
+.qs-terms {
+  font-size: 13px;
+  line-height: 1.55;
+  margin-bottom: 24px;
+}
+
+.qs-terms-title {
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.qs-term-line {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+}
+
+.qs-bottom-grid {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding-top: 22px;
+}
+
+.qs-bank-block {
+  font-family: "ShopComic", "Comic Sans MS", "Calibri", sans-serif;
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1.45;
+  padding-left: 14px;
+}
+
+.qs-sign-block {
+  text-align: right;
+  font-family: "ShopCambria", "Cambria", "Times New Roman", serif;
+  font-size: 13px;
+  padding-right: 4px;
+}
+
+.qs-for-line {
+  font-weight: 400;
+  margin-bottom: 24px;
+}
+
+.qs-mgr-line {
+  text-align: center;
+  font-weight: 400;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -1996,6 +2569,11 @@ body {
     margin: 5mm 4mm 5mm 18mm;
   }
 
+  @page quotationPage {
+    size: A4 portrait;
+    margin: 7.5mm 0 8mm 0;
+  }
+
   html,
   body {
     margin: 0 !important;
@@ -2005,14 +2583,63 @@ body {
 
   .no-print,
   #tab-eod,
-  #tab-history {
+  #tab-history,
+  #tab-jobcard:not(.active),
+  #tab-quotation:not(.active) {
     display: none !important;
   }
 
-  #tab-jobcard {
+  #tab-jobcard.active {
     display: block !important;
     padding: 0 !important;
     margin: 0 !important;
+  }
+
+  #tab-quotation.active {
+    page: quotationPage;
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .quotation-workspace,
+  .quot-preview-col {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .quotation-sheet {
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 13mm 0 17mm !important;
+    margin: 0 !important;
+    width: 100% !important;
+    min-height: 274mm !important;
+  }
+
+  .qs-header {
+    margin: 0 -13mm 34px -17mm !important;
+    padding: 0 13mm 0 12mm !important;
+  }
+
+  .qs-double-rule {
+    margin: 5px -13mm 5px -50mm !important;
+  }
+
+  .qs-shop-name {
+    color: #cc2424 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .qs-double-rule {
+    border-top-color: #cc2424 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
   .jobcard-workspace,

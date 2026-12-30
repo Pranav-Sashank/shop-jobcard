@@ -20,6 +20,7 @@
   let state = {
     currentJobCardId: null,
     suggestedNextJno: "1",
+    suggestedNextQuotNo: "Q-1",
     lastVisitRef: null,
     lookupPhone: "",
     lookupVisits: [],
@@ -351,6 +352,8 @@
       loadTodayCards(false);
     } else if (tabName === "history") {
       loadHistoryCards();
+    } else if (tabName === "quotation") {
+      loadQuotationsList();
     }
   }
 
@@ -1606,7 +1609,7 @@
     }
     deleteInFlight = true;
     $("btnEodDelete").disabled = true;
-    document.querySelectorAll(".btn-row-del").forEach((b) => { b.disabled = true; });
+    document.querySelectorAll(".act-eod-del, .act-hist-del").forEach((b) => { b.disabled = true; });
     startActionProgress(isExcel ? `Deleting ${card.j_no || card.regn_no || "listing"} from Sheet...` : "Deleting job card...");
     let deleteSucceeded = false;
     let toastMessage = "";
@@ -1646,7 +1649,7 @@
         state.currentJobCardId = null;
         updateJcSaveStatusText(null);
       }
-      await Promise.all([refreshStatus(), loadTodayCards()]);
+      await Promise.all([refreshStatus(), loadTodayCards(), loadHistoryCards()]);
       deleteSucceeded = true;
     } catch (err) {
       finishActionProgress(false);
@@ -1654,7 +1657,7 @@
     } finally {
       deleteInFlight = false;
       $("btnEodDelete").disabled = false;
-      document.querySelectorAll(".btn-row-del").forEach((b) => { b.disabled = false; });
+      document.querySelectorAll(".act-eod-del, .act-hist-del").forEach((b) => { b.disabled = false; });
       if (deleteSucceeded) {
         finishActionProgress(true, "Deleted", () => showToast(toastMessage));
       }
@@ -1943,6 +1946,7 @@
             <button type="button" class="btn btn-xs act-eod">EOD</button>
             <button type="button" class="btn btn-xs act-pdf">PDF</button>
             <button type="button" class="btn btn-xs act-copy">Copy Excel</button>
+            <button type="button" class="btn btn-xs btn-danger act-hist-del">${c.excel_row != null ? "Delete Excel" : "Delete"}</button>
           </td>
         `;
         tr.querySelector(".act-jc").addEventListener("click", () => {
@@ -1955,6 +1959,8 @@
           switchTab("eod");
           if (c.id) {
             selectDailyCard(c.id);
+          } else {
+            populateEodForm(c);
           }
         });
         tr.querySelector(".act-pdf").addEventListener("click", async () => {
@@ -1965,6 +1971,10 @@
           }
         });
         tr.querySelector(".act-copy").addEventListener("click", () => copyForExcel(c));
+        tr.querySelector(".act-hist-del").addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          deleteDailyCard(c);
+        });
         tbody.appendChild(tr);
       });
     } catch (err) {
@@ -2017,6 +2027,782 @@
     if (!document.hidden) syncLiveClockOnNewCard(false);
   });
 
+  // ================= QUOTATION TAB =================
+  const _ONES = [
+    "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+    "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
+    "Seventeen", "Eighteen", "Nineteen",
+  ];
+  const _TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+  function twoDigitsWords(n) {
+    if (n < 20) return _ONES[n];
+    return (_TENS[Math.floor(n / 10)] + (n % 10 ? " " + _ONES[n % 10] : "")).trim();
+  }
+
+  function threeDigitsWords(n) {
+    if (n < 100) return twoDigitsWords(n);
+    const rem = n % 100;
+    const head = `${_ONES[Math.floor(n / 100)]} Hundred`;
+    return rem ? `${head} ${twoDigitsWords(rem)}`.trim() : head;
+  }
+
+  function numberToIndianWords(amount) {
+    const totalPaise = Math.round(Math.abs(Number(amount || 0)) * 100);
+    let rupees = Math.floor(totalPaise / 100);
+    const paise = totalPaise % 100;
+    let rupeeWords = "";
+    if (rupees === 0) {
+      rupeeWords = "Zero";
+    } else {
+      const parts = [];
+      const crore = Math.floor(rupees / 10000000);
+      rupees %= 10000000;
+      const lakh = Math.floor(rupees / 100000);
+      rupees %= 100000;
+      const thousand = Math.floor(rupees / 1000);
+      const rest = rupees % 1000;
+      if (crore) parts.push(`${threeDigitsWords(crore)} Crore`);
+      if (lakh) parts.push(`${twoDigitsWords(lakh)} Lakh`);
+      if (thousand) parts.push(`${twoDigitsWords(thousand)} Thousand`);
+      if (rest) parts.push(threeDigitsWords(rest));
+      rupeeWords = parts.join(" ");
+    }
+    const paiseWords = paise === 0 ? "No Paise" : `${twoDigitsWords(paise)} Paise`;
+    return `${rupeeWords} Rupees and ${paiseWords}`;
+  }
+
+  function groupIndianInt(absIntStr) {
+    if (absIntStr.length <= 3) return absIntStr;
+    const last3 = absIntStr.slice(-3);
+    let rest = absIntStr.slice(0, -3);
+    const groups = [];
+    while (rest.length > 2) {
+      groups.unshift(rest.slice(-2));
+      rest = rest.slice(0, -2);
+    }
+    if (rest) groups.unshift(rest);
+    return `${groups.join(",")},${last3}`;
+  }
+
+  function formatIndianNumber(val, decimals = 0) {
+    const num = Number(val || 0);
+    let neg = num < 0;
+    if (decimals > 0) {
+      const rounded = Math.round(Math.abs(num) * 10 ** decimals) / 10 ** decimals;
+      if (rounded === 0) neg = false;
+      const [intPart, decPart] = rounded.toFixed(decimals).split(".");
+      const out = `${groupIndianInt(intPart)}.${decPart}`;
+      return neg ? `-${out}` : out;
+    }
+    const n = Math.round(num);
+    const out = groupIndianInt(String(Math.abs(n)));
+    return n < 0 ? `-${out}` : out;
+  }
+
+  function formatIndianDecimal(val) {
+    return formatIndianNumber(val, 2);
+  }
+
+  function formatQuotDateDisplay(dateStr) {
+    const m = String(dateStr || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}-${m[2]}-${m[1]}` : (dateStr || "");
+  }
+
+  function formatQuotVariant(variant, qty) {
+    const v = String(variant || "").trim().toUpperCase();
+    if (!v) return "";
+    const plural = Number(qty || 0) > 1;
+    if (v === "TYRE" || v === "TYRES") return plural ? "(TYRES)" : "(TYRE)";
+    if (v === "TYRE+TUBE" || v === "TYRES+TUBES") return plural ? "(TYRES+TUBES)" : "(TYRE+TUBE)";
+    if (v === "TYRE+TUBE+FLAP" || v === "TYRES+TUBES+FLAPS") {
+      return plural ? "(TYRES+TUBES+FLAPS)" : "(TYRE+TUBE+FLAP)";
+    }
+    return `(${v})`;
+  }
+
+  let currentQuotationId = null;
+
+  function reindexQuotationRows() {
+    const cards = Array.from(document.querySelectorAll("#quotItemsForm .quot-item-card"));
+    cards.forEach((card, idx) => {
+      card.dataset.qIdx = String(idx);
+      const badge = card.querySelector(".quot-item-badge");
+      if (badge) badge.textContent = String(idx + 1);
+      const rem = card.querySelector(".q-remove-btn");
+      if (rem) rem.classList.toggle("hidden", cards.length <= 1 && idx === 0);
+    });
+    if ($("btnQuotAddItem")) {
+      $("btnQuotAddItem").classList.toggle("hidden", cards.length >= 6);
+    }
+  }
+
+  function addQuotationItemRow(initial = null) {
+    const container = $("quotItemsForm");
+    if (!container) return null;
+    const count = container.querySelectorAll(".quot-item-card").length;
+    if (count >= 6) return null;
+
+    const card = document.createElement("div");
+    card.className = "quot-item-card";
+    card.innerHTML = `
+      <div class="quot-item-row-top">
+        <span class="quot-item-badge">${count + 1}</span>
+        <input type="text" class="uppercase-input q-desc" placeholder="Product Description (e.g. 10.00-20 SUPERMILER 99)" />
+        <select class="q-variant" title="Included items">
+          <option value="TYRE">Tyre</option>
+          <option value="TYRE+TUBE">Tyre + Tube</option>
+          <option value="TYRE+TUBE+FLAP">Tyre + Tube + Flap</option>
+        </select>
+        <button type="button" class="q-remove-btn" title="Remove item">&times;</button>
+      </div>
+      <div class="quot-item-row-nums">
+        <div class="quot-mini-field">
+          <label>Qty</label>
+          <input type="number" class="q-qty" min="1" step="1" value="1" placeholder="1" />
+        </div>
+        <div class="quot-mini-field">
+          <label>Rate (Incl. GST)</label>
+          <input type="number" class="q-rate-incl" min="0" step="0.01" placeholder="e.g. 18900" />
+        </div>
+        <div class="quot-mini-field">
+          <label>GST %</label>
+          <select class="q-gst-pct" title="GST %">
+            <option value="18">18%</option>
+            <option value="5">5%</option>
+          </select>
+        </div>
+      </div>
+      <div class="quot-item-calc muted"></div>
+    `;
+    if (initial) {
+      card.querySelector(".q-desc").value = initial.description || "";
+      card.querySelector(".q-variant").value = initial.variant || "TYRE";
+      card.querySelector(".q-qty").value = initial.qty != null ? (initial.qty > 0 ? String(initial.qty) : "") : "1";
+      card.querySelector(".q-rate-incl").value = initial.rate_incl_gst ? String(initial.rate_incl_gst) : "";
+      const gstVal = Number(initial.gst_pct) === 5 ? "5" : "18";
+      card.querySelector(".q-gst-pct").value = gstVal;
+    } else if (count === 0) {
+      card.querySelector(".q-variant").value = "TYRE";
+    }
+
+    card.querySelectorAll("input, select").forEach((el) => {
+      el.addEventListener("input", renderQuotationPreview);
+      el.addEventListener("change", renderQuotationPreview);
+    });
+    card.querySelector(".q-remove-btn").addEventListener("click", () => {
+      card.remove();
+      reindexQuotationRows();
+      renderQuotationPreview();
+    });
+
+    container.appendChild(card);
+    reindexQuotationRows();
+    return card;
+  }
+
+  function collectQuotationForm() {
+    const rawItems = [];
+    const computedItems = [];
+    let subtotalAmount = 0;
+    let sgstTotal = 0;
+    let cgstTotal = 0;
+    let expectedInclSum = 0;
+
+    document.querySelectorAll("#quotItemsForm .quot-item-card").forEach((card) => {
+      const desc = card.querySelector(".q-desc").value.trim().toUpperCase();
+      const variant = card.querySelector(".q-variant").value;
+      const qtyRaw = parseFloat(card.querySelector(".q-qty").value);
+      const rateInclRaw = parseFloat(card.querySelector(".q-rate-incl").value);
+      const gstRaw = parseFloat(card.querySelector(".q-gst-pct").value);
+      const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? qtyRaw : 0;
+      const rateIncl = Number.isFinite(rateInclRaw) && rateInclRaw > 0 ? rateInclRaw : 0;
+      const itemGst = Number.isFinite(gstRaw) && gstRaw >= 0 ? gstRaw : 18;
+      const itemHalf = Math.round((itemGst / 2) * 100) / 100;
+      const factor = 1 + itemGst / 100;
+      const calcEl = card.querySelector(".quot-item-calc");
+
+      if (!desc && rateIncl === 0) {
+        calcEl.textContent = card.dataset.qIdx === "0" ? "Enter description, qty, GST-inclusive rate & GST%" : "";
+        return;
+      }
+
+      const round2 = (x) => Math.round(x * 100) / 100;
+      const rateExcl = factor > 0 ? round2(rateIncl / factor) : round2(rateIncl);
+      const amount = round2(rateExcl * qty);
+      const sgst = round2(amount * (itemHalf / 100));
+      const cgst = round2(amount * (itemHalf / 100));
+      const lineTotal = round2(amount + sgst + cgst);
+      const variantDisplay = formatQuotVariant(variant, qty || 1);
+
+      subtotalAmount = round2(subtotalAmount + amount);
+      sgstTotal = round2(sgstTotal + sgst);
+      cgstTotal = round2(cgstTotal + cgst);
+      expectedInclSum += rateIncl * qty;
+
+      calcEl.textContent = `Rate Excl: ₹${formatIndianDecimal(rateExcl)} | GST: ${itemGst}% | Amt: ₹${formatIndianDecimal(amount)} | SGST@${itemHalf}%: ₹${formatIndianDecimal(sgst)} | CGST@${itemHalf}%: ₹${formatIndianDecimal(cgst)} | Total: ₹${formatIndianDecimal(lineTotal)}`;
+
+      rawItems.push({
+        description: desc,
+        variant,
+        qty,
+        rate_incl_gst: rateIncl,
+        gst_pct: itemGst,
+      });
+      computedItems.push({
+        description: desc,
+        variantDisplay,
+        qty,
+        gstPct: itemGst,
+        halfPct: itemHalf,
+        rateExcl,
+        amount,
+        sgst,
+        cgst,
+        lineTotal,
+      });
+    });
+
+    const distinctGsts = [...new Set(computedItems.map((it) => it.gstPct))];
+    const mixedGst = distinctGsts.length > 1;
+    const effGst = distinctGsts.length === 1 ? distinctGsts[0] : (distinctGsts[0] ?? 18);
+    const effHalf = Math.round((effGst / 2) * 100) / 100;
+
+    const sumTotals = Math.round((subtotalAmount + sgstTotal + cgstTotal) * 100) / 100;
+    const targetInclTotal = Math.round(expectedInclSum * 100) / 100;
+    let rounded = computedItems.length > 0 ? Math.round((targetInclTotal - sumTotals) * 100) / 100 : 0;
+    if (Math.abs(rounded) < 0.005) rounded = 0;
+    const grandTotal = Math.round((sumTotals + rounded) * 100) / 100;
+    const amountWords = numberToIndianWords(grandTotal);
+
+    return {
+      id: currentQuotationId,
+      quotation_no: $("quotNoInput").value.trim().toUpperCase(),
+      date_iso: $("quotDate").value || todayIso(),
+      name: $("quotName").value.trim().toUpperCase(),
+      vehicle_no: $("quotVehicleNo").value.trim().toUpperCase(),
+      care_of: $("quotCareOf").value.trim().toUpperCase(),
+      gst_pct: effGst,
+      half_pct: effHalf,
+      mixed_gst: mixedGst,
+      items: rawItems,
+      computedItems,
+      rounded,
+      grandTotal,
+      amountWords,
+      terms: [
+        $("quotTerm1").value.trim(),
+        $("quotTerm2").value.trim(),
+        $("quotTerm3").value.trim(),
+      ],
+    };
+  }
+
+  function renderQuotationPreview() {
+    if (!$("quotDate")) return;
+    const q = collectQuotationForm();
+    $("quotGstSplitHint").textContent = q.mixed_gst
+      ? "Mixed GST% across items"
+      : `Split: SGST ${q.half_pct}% + CGST ${q.half_pct}%`;
+    $("quotFormGrandTotal").textContent = `₹ ${formatIndianDecimal(q.grandTotal)}`;
+    $("quotFormWords").textContent = q.amountWords;
+
+    $("qsDate").textContent = formatQuotDateDisplay(q.date_iso);
+    $("qsName").textContent = q.name;
+    $("qsVehicleNo").textContent = q.vehicle_no;
+    $("qsCareOf").textContent = q.care_of || "";
+
+    $("qsSgstHdr").textContent = q.mixed_gst ? "SGST" : `SGST@${q.half_pct}%`;
+    $("qsCgstHdr").textContent = q.mixed_gst ? "CGST" : `CGST@${q.half_pct}%`;
+
+    const tbody = $("qsTableBody");
+    tbody.innerHTML = "";
+    const slots = Math.max(4, q.computedItems.length);
+    for (let i = 0; i < slots; i++) {
+      const it = q.computedItems[i] || null;
+      const trMain = document.createElement("tr");
+      const slotNo = it || i < 3 ? String(i + 1) : "";
+      trMain.innerHTML = `
+        <td class="qs-center">${escapeHtml(slotNo)}</td>
+        <td>${it ? escapeHtml(it.description) : ""}</td>
+        <td class="qs-center">${it ? escapeHtml(String(it.qty)) : ""}</td>
+        <td class="qs-num">${it ? escapeHtml(formatIndianDecimal(it.rateExcl)) : ""}</td>
+        <td class="qs-center">${it ? escapeHtml(`${it.gstPct}%`) : ""}</td>
+        <td class="qs-num">${it ? escapeHtml(formatIndianDecimal(it.amount)) : ""}</td>
+        <td class="qs-num">${it ? escapeHtml(formatIndianDecimal(it.sgst)) : ""}</td>
+        <td class="qs-num">${it ? escapeHtml(formatIndianDecimal(it.cgst)) : ""}</td>
+        <td class="qs-num">${it ? escapeHtml(formatIndianDecimal(it.lineTotal)) : ""}</td>
+      `;
+      tbody.appendChild(trMain);
+
+      const subText = it ? it.variantDisplay : "";
+      const trSub = document.createElement("tr");
+      trSub.innerHTML = `
+        <td></td>
+        <td class="qs-center">${escapeHtml(subText)}</td>
+        <td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+      `;
+      tbody.appendChild(trSub);
+    }
+
+    $("qsRoundedVal").textContent = q.rounded !== 0 ? formatIndianDecimal(q.rounded) : "";
+    $("qsGrandTotalBox").textContent = formatIndianDecimal(q.grandTotal);
+    $("qsAmountWords").textContent = q.amountWords;
+    $("qsTerm1").textContent = q.terms[0] || "";
+    $("qsTerm2").textContent = q.terms[1] || "";
+    $("qsTerm3").textContent = q.terms[2] || "";
+  }
+
+  function resetQuotationForm(nextQno = "") {
+    currentQuotationId = null;
+    if (nextQno) $("quotNoInput").value = nextQno;
+    $("quotDate").value = todayIso();
+    $("quotName").value = "";
+    $("quotVehicleNo").value = "";
+    $("quotCareOf").value = "";
+    $("quotItemsForm").innerHTML = "";
+    addQuotationItemRow({ variant: "TYRE", qty: 1, gst_pct: 18 });
+    $("quotTerm1").value = "Delivery against Payment only at Anakapalli";
+    $("quotTerm2").value = "Validity for 7 days only";
+    $("quotTerm3").value = "";
+    $("quotWarningBanner").classList.add("hidden");
+    renderQuotationPreview();
+  }
+
+  function populateQuotationForm(item) {
+    currentQuotationId = item.id || null;
+    $("quotNoInput").value = item.quotation_no || "";
+    $("quotDate").value = item.date_iso || todayIso();
+    $("quotName").value = item.name || "";
+    $("quotVehicleNo").value = item.vehicle_no || "";
+    $("quotCareOf").value = item.care_of || "";
+    const list = item.items || [];
+    $("quotItemsForm").innerHTML = "";
+    if (list.length === 0) {
+      addQuotationItemRow({ variant: "TYRE", qty: 1, gst_pct: item.gst_pct ?? 18 });
+    } else {
+      list.forEach((it) => {
+        addQuotationItemRow({
+          description: it.description || "",
+          variant: it.variant || "TYRE",
+          qty: it.qty,
+          rate_incl_gst: it.rate_incl_gst,
+          gst_pct: it.gst_pct != null ? it.gst_pct : (item.gst_pct ?? 18),
+        });
+      });
+    }
+    const terms = item.terms || [];
+    $("quotTerm1").value = terms[0] ?? "Delivery against Payment only at Anakapalli";
+    $("quotTerm2").value = terms[1] ?? "Validity for 7 days only";
+    $("quotTerm3").value = terms[2] ?? "";
+    renderQuotationPreview();
+  }
+
+  function buildQuotationShareText(q) {
+    const lines = [
+      `*LAKSHMI SAHASRA TYRE ZONE (MRF T&S)*`,
+      `Quotation ${q.quotation_no || ""} | Date: ${formatQuotDateDisplay(q.date_iso)}`,
+      `Customer: ${q.name}`,
+    ];
+    if (q.vehicle_no) lines.push(`Vehicle: ${q.vehicle_no}`);
+    if (q.care_of) lines.push(`Address: ${q.care_of}`);
+    lines.push("");
+    q.computedItems.forEach((it, idx) => {
+      lines.push(`${idx + 1}. ${it.description} ${it.variantDisplay} x${it.qty} (${it.gstPct}% GST) = Rs. ${formatIndianDecimal(it.lineTotal)}`);
+    });
+    if (q.rounded !== 0) lines.push(`Rounded: ${formatIndianDecimal(q.rounded)}`);
+    lines.push(`*Total: Rs. ${formatIndianDecimal(q.grandTotal)}* (${q.amountWords})`);
+    return lines.join("\n");
+  }
+
+  function triggerBlobDownload(blob, filename) {
+    const objUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+  }
+
+  async function openWindowsShareDialog(blob, filename, q) {
+    const title = `Quotation ${q.quotation_no || ""} - ${q.name}`;
+    const summaryText = buildQuotationShareText(q);
+    if (!navigator.share) {
+      triggerBlobDownload(blob, filename);
+      return "downloaded";
+    }
+    try {
+      const file = new File([blob], filename, { type: "application/pdf" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ title, text: summaryText, files: [file] });
+        return "shared";
+      }
+      await navigator.share({ title, text: summaryText });
+      triggerBlobDownload(blob, filename);
+      return "shared_text_and_downloaded";
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        return "aborted";
+      }
+      triggerBlobDownload(blob, filename);
+      return "fallback_downloaded";
+    }
+  }
+
+  let quotActionInFlight = false;
+
+  async function deleteQuotationEntry(q) {
+    if (!q || q.id == null || quotActionInFlight) return;
+    const label = `${q.quotation_no || "Quotation"} - ${q.name || "Unnamed"}`;
+    const sheetNote = q.gsheet_row ? ` (Qotations row #${q.gsheet_row})` : "";
+    if (!window.confirm(`Delete ${label}${sheetNote} from saved list and Google Sheet?`)) {
+      return;
+    }
+    quotActionInFlight = true;
+    document.querySelectorAll(".act-quot-del").forEach((b) => { b.disabled = true; });
+    startActionProgress(`Deleting ${q.quotation_no || "quotation"} from Sheet...`);
+    let ok = false;
+    let toastMsg = "";
+    let hasWarn = false;
+    try {
+      const res = await apiJson(`/api/quotations/${encodeURIComponent(q.id)}`, { method: "DELETE" });
+      if (currentQuotationId === q.id) {
+        resetQuotationForm(res.next_quotation_no || "");
+      } else if (res.next_quotation_no && !$("quotName").value.trim() && !currentQuotationId) {
+        $("quotNoInput").value = res.next_quotation_no;
+      }
+      if (res.warning) {
+        $("quotWarningBanner").textContent = res.warning;
+        $("quotWarningBanner").classList.remove("hidden");
+        toastMsg = res.warning;
+        hasWarn = true;
+      } else {
+        toastMsg = res.message || `Deleted ${label}.`;
+      }
+      await loadQuotationsList();
+      ok = true;
+    } catch (err) {
+      finishActionProgress(false);
+      showToast(err.message, true);
+    } finally {
+      quotActionInFlight = false;
+      document.querySelectorAll(".act-quot-del").forEach((b) => { b.disabled = false; });
+      if (ok) {
+        finishActionProgress(true, "Deleted", () => showToast(toastMsg, hasWarn));
+      }
+    }
+  }
+
+  async function loadQuotationsList() {
+    if (!$("quotRecentTableBody")) return;
+    try {
+      const res = await apiJson("/api/quotations");
+      if (res.next_quotation_no) {
+        state.suggestedNextQuotNo = res.next_quotation_no;
+        if ($("btnSuggestQuotNo")) {
+          $("btnSuggestQuotNo").textContent = `Use Next (${state.suggestedNextQuotNo})`;
+        }
+        if (!currentQuotationId && !$("quotNoInput").value.trim()) {
+          $("quotNoInput").value = res.next_quotation_no;
+        }
+      }
+      if (res.warning) {
+        $("quotWarningBanner").textContent = res.warning;
+        $("quotWarningBanner").classList.remove("hidden");
+      }
+      const items = res.items || [];
+      const tbody = $("quotRecentTableBody");
+      tbody.innerHTML = "";
+      if (items.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No quotations saved yet.</td></tr>';
+        return;
+      }
+      items.forEach((q) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${escapeHtml(q.quotation_no || "")}</strong></td>
+          <td>${escapeHtml(formatQuotDateDisplay(q.date_iso || ""))}</td>
+          <td><div class="cell-main">${escapeHtml(q.name || "UNNAMED")}</div><div class="cell-sub">${escapeHtml(q.vehicle_no || "")}</div></td>
+          <td><strong>₹${escapeHtml(formatIndianDecimal(q.grand_total || 0))}</strong></td>
+          <td>
+            <div class="toolbar-group" style="gap:6px;flex-wrap:nowrap;">
+              <span class="badge">${escapeHtml(q.action_type || "PRINT")}</span>
+              <button type="button" class="btn btn-xs btn-danger act-quot-del">Delete</button>
+            </div>
+          </td>
+        `;
+        tr.querySelector(".act-quot-del").addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          deleteQuotationEntry(q);
+        });
+        tr.style.cursor = "pointer";
+        tr.addEventListener("click", () => populateQuotationForm(q));
+        tbody.appendChild(tr);
+      });
+    } catch (_) {}
+  }
+
+  function validateQuotationSnapshot() {
+    const q = collectQuotationForm();
+    if (!q.name) {
+      showToast("Enter Customer Name before continuing.", true);
+      $("quotName").focus();
+      return null;
+    }
+    if (q.items.length === 0) {
+      showToast("Enter at least one product description, qty, and rate.", true);
+      return null;
+    }
+    const zeroQtyIdx = q.items.findIndex((it) => Number(it.qty || 0) <= 0);
+    if (zeroQtyIdx !== -1) {
+      showToast(`Enter Qty (> 0) for product item #${zeroQtyIdx + 1}.`, true);
+      const qtyInputs = document.querySelectorAll("#quotItemsForm .q-qty");
+      if (qtyInputs[zeroQtyIdx]) qtyInputs[zeroQtyIdx].focus();
+      return null;
+    }
+    return q;
+  }
+
+  async function saveQuotationToSheet(actionType) {
+    const q = validateQuotationSnapshot();
+    if (!q) return null;
+    const res = await apiJson("/api/quotations", {
+      method: "POST",
+      body: JSON.stringify({
+        id: q.id,
+        quotation_no: q.quotation_no,
+        date_iso: q.date_iso,
+        name: q.name,
+        vehicle_no: q.vehicle_no,
+        care_of: q.care_of,
+        gst_pct: q.gst_pct,
+        items: q.items,
+        terms: q.terms,
+        action_type: actionType,
+      }),
+    });
+    currentQuotationId = res.quotation.id;
+    $("quotNoInput").value = res.quotation.quotation_no;
+    if (res.warning) {
+      $("quotWarningBanner").textContent = res.warning;
+      $("quotWarningBanner").classList.remove("hidden");
+    } else {
+      $("quotWarningBanner").classList.add("hidden");
+    }
+    await loadQuotationsList();
+    return res;
+  }
+
+  if ($("tab-quotation")) {
+    ["quotNoInput", "quotDate", "quotName", "quotVehicleNo", "quotCareOf", "quotTerm1", "quotTerm2", "quotTerm3"].forEach((id) => {
+      $(id).addEventListener("input", renderQuotationPreview);
+      $(id).addEventListener("change", renderQuotationPreview);
+    });
+
+    $("btnQuotAddItem").addEventListener("click", () => {
+      const added = addQuotationItemRow({ variant: "TYRE", qty: 1, gst_pct: 18 });
+      if (added) added.querySelector(".q-desc").focus();
+      renderQuotationPreview();
+    });
+
+    $("btnQuotNew").addEventListener("click", async () => {
+      let nextNo = state.suggestedNextQuotNo || "Q-1";
+      try {
+        const res = await apiJson("/api/next-quotation-no");
+        if (res.next_quotation_no) {
+          nextNo = res.next_quotation_no;
+          state.suggestedNextQuotNo = nextNo;
+          if ($("btnSuggestQuotNo")) $("btnSuggestQuotNo").textContent = `Use Next (${nextNo})`;
+        }
+      } catch (_) {}
+      resetQuotationForm(nextNo);
+    });
+
+    let fetchingNextQuotNo = false;
+    if ($("btnSuggestQuotNo")) {
+      $("btnSuggestQuotNo").addEventListener("click", async () => {
+        if (fetchingNextQuotNo) return;
+        fetchingNextQuotNo = true;
+        const btn = $("btnSuggestQuotNo");
+        btn.disabled = true;
+        btn.textContent = "Fetching...";
+        try {
+          const res = await apiJson("/api/next-quotation-no");
+          const nextQno = res.next_quotation_no || state.suggestedNextQuotNo || "Q-1";
+          state.suggestedNextQuotNo = nextQno;
+          $("quotNoInput").value = nextQno;
+          const lastLabel = res.last_quotation_no ? ` (last in sheet: ${res.last_quotation_no})` : " (sheet has no quotations yet)";
+          showToast(`Fetched next Quotation No ${nextQno}${lastLabel}.`);
+        } catch (err) {
+          showToast(err.message || "Could not fetch next Quotation No from sheet.", true);
+          $("quotNoInput").value = state.suggestedNextQuotNo || "Q-1";
+        } finally {
+          fetchingNextQuotNo = false;
+          btn.disabled = false;
+          btn.textContent = `Use Next (${state.suggestedNextQuotNo || "Q-1"})`;
+        }
+      });
+    }
+
+    $("btnQuotRefreshList").addEventListener("click", loadQuotationsList);
+
+    function setQuotActionBtnsDisabled(disabled) {
+      $("btnQuotPrint").disabled = disabled;
+      $("btnQuotDownload").disabled = disabled;
+      $("btnQuotShare").disabled = disabled;
+    }
+
+    function buildQuotPdfFilename(qSnapshot) {
+      const safeName = (qSnapshot.name || "Customer").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+      const safeQno = (qSnapshot.quotation_no || "Q").replace(/[^A-Za-z0-9_-]+/g, "_");
+      return `Quotation_${safeQno}_${safeName}.pdf`;
+    }
+
+    async function fetchStampedQuotationPdf(qSnapshot, actionType) {
+      const res = await fetch("/api/quotations/pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: qSnapshot.id,
+          quotation_no: qSnapshot.quotation_no,
+          date_iso: qSnapshot.date_iso,
+          name: qSnapshot.name,
+          vehicle_no: qSnapshot.vehicle_no,
+          care_of: qSnapshot.care_of,
+          gst_pct: qSnapshot.gst_pct,
+          items: qSnapshot.items,
+          terms: qSnapshot.terms,
+          action_type: actionType,
+          include_stamp: true,
+        }),
+      });
+      if (!res.ok) throw new Error(`PDF export failed (${res.status})`);
+      return res.blob();
+    }
+
+    $("btnQuotPrint").addEventListener("click", async () => {
+      if (quotActionInFlight) return;
+      quotActionInFlight = true;
+      setQuotActionBtnsDisabled(true);
+      startActionProgress("Saving & preparing Print...");
+      let ok = false;
+      let msg = "";
+      let warn = "";
+      try {
+        const saved = await saveQuotationToSheet("PRINT");
+        if (!saved) {
+          finishActionProgress(false);
+          return;
+        }
+        ok = true;
+        msg = saved.message || "Saved quotation to Qotations.";
+        warn = saved.warning || "";
+      } catch (err) {
+        finishActionProgress(false);
+        showToast(err.message, true);
+      } finally {
+        quotActionInFlight = false;
+        setQuotActionBtnsDisabled(false);
+        if (ok) {
+          finishActionProgress(true, "Saved", () => {
+            showToast(warn || msg, Boolean(warn));
+            window.print();
+          });
+        }
+      }
+    });
+
+    $("btnQuotDownload").addEventListener("click", async () => {
+      if (quotActionInFlight) return;
+      const qSnapshot = validateQuotationSnapshot();
+      if (!qSnapshot) return;
+
+      quotActionInFlight = true;
+      setQuotActionBtnsDisabled(true);
+      startActionProgress("Saving & downloading Signed PDF...");
+      let ok = false;
+      let savedMsg = "";
+      let savedWarn = "";
+      let filename = buildQuotPdfFilename(qSnapshot);
+      try {
+        const [saved, pdfBlob] = await Promise.all([
+          saveQuotationToSheet("DOWNLOAD"),
+          fetchStampedQuotationPdf(qSnapshot, "DOWNLOAD"),
+        ]);
+        if (!saved) {
+          finishActionProgress(false);
+          return;
+        }
+        filename = buildQuotPdfFilename({ ...qSnapshot, quotation_no: saved.quotation?.quotation_no || qSnapshot.quotation_no });
+        triggerBlobDownload(pdfBlob, filename);
+        savedMsg = saved.message || `Downloaded ${filename}.`;
+        savedWarn = saved.warning || "";
+        ok = true;
+      } catch (err) {
+        finishActionProgress(false);
+        showToast(err.message, true);
+      } finally {
+        quotActionInFlight = false;
+        setQuotActionBtnsDisabled(false);
+        if (ok) {
+          finishActionProgress(true, "Downloaded", () => {
+            showToast(savedWarn || `${savedMsg} PDF: ${filename}`, Boolean(savedWarn));
+          });
+        }
+      }
+    });
+
+    $("btnQuotShare").addEventListener("click", async () => {
+      if (quotActionInFlight) return;
+      const qSnapshot = validateQuotationSnapshot();
+      if (!qSnapshot) return;
+
+      quotActionInFlight = true;
+      setQuotActionBtnsDisabled(true);
+      startActionProgress("Preparing Stamped PDF & Share...");
+      let ok = false;
+      let savedMsg = "";
+      let savedWarn = "";
+      let shareOutcome = "";
+
+      const savePromise = saveQuotationToSheet("SHARE").then(
+        (res) => ({ ok: true, res }),
+        (err) => ({ ok: false, err })
+      );
+
+      try {
+        const pdfBlob = await fetchStampedQuotationPdf(qSnapshot, "SHARE");
+        const filename = buildQuotPdfFilename(qSnapshot);
+
+        // Open native Windows Share Dialog immediately while transient user activation is active
+        shareOutcome = await openWindowsShareDialog(pdfBlob, filename, qSnapshot);
+
+        const saveRes = await savePromise;
+        if (!saveRes.ok) throw saveRes.err;
+        savedMsg = saveRes.res.message || "Saved quotation to Qotations.";
+        savedWarn = saveRes.res.warning || "";
+        ok = true;
+      } catch (err) {
+        await savePromise;
+        finishActionProgress(false);
+        showToast(err.message, true);
+      } finally {
+        quotActionInFlight = false;
+        setQuotActionBtnsDisabled(false);
+        if (ok) {
+          finishActionProgress(true, "Ready", () => {
+            const note = shareOutcome === "downloaded" || shareOutcome === "fallback_downloaded"
+              ? `${savedWarn || savedMsg} Stamped PDF downloaded.`
+              : (savedWarn || savedMsg);
+            showToast(note, Boolean(savedWarn));
+          });
+        }
+      }
+    });
+  }
+
   async function init() {
     $("jcNo").value = "2-";
     $("jcDate").value = todayIso();
@@ -2027,7 +2813,10 @@
     updateFuelNeedle();
     updateJcSaveStatusText(null);
     if ($("sidePhoneInput")) $("sidePhoneInput").focus({ preventScroll: true });
-    await Promise.all([refreshGsheetConfigUi(), refreshStatus(), loadTodayCards()]);
+    if ($("quotDate")) {
+      resetQuotationForm();
+    }
+    await Promise.all([refreshGsheetConfigUi(), refreshStatus(), loadTodayCards(), loadQuotationsList()]);
   }
 
   init();

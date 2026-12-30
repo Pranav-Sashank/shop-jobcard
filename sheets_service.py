@@ -80,6 +80,7 @@ class GoogleSheetService(BaseSheetService):
         self._stop_worker = False
         self._refreshing = False
         self._refresh_epoch = 0
+        self.quotation_sync_warning = ""
         self._http = httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60.0, connect=15.0))
         self._tail_http = httpx.Client(follow_redirects=True, timeout=httpx.Timeout(60.0, connect=15.0))
         if self.webapp_url and self.cache_path:
@@ -642,6 +643,37 @@ class GoogleSheetService(BaseSheetService):
             "apps_script_outdated": apps_script_outdated,
         }
 
+    def get_fast_next_quotation_no(self) -> dict[str, Any]:
+        """Fetch quotation numbers from the Google Sheet Qotations tab to find the latest one."""
+        with self._lock:
+            url = self.webapp_url
+            token = self.token
+        if not url:
+            raise RuntimeError("Google Sheet Web App URL is not configured.")
+
+        params = {"action": "quotationsTail"}
+        if token:
+            params["token"] = token
+
+        resp = self._http_get_with_retry(True, url, params)
+        if resp.status_code in (401, 403) or "accounts.google.com" in str(resp.url):
+            raise RuntimeError("Apps Script denied access (403).")
+        resp.raise_for_status()
+        body = resp.json()
+        if not isinstance(body, dict) or not body.get("ok"):
+            raise RuntimeError(
+                body.get("error") if isinstance(body, dict) else "Invalid response from Google Sheet Web App"
+            )
+        if body.get("mode") != "quotations_tail":
+            return {"quotation_nos": [], "apps_script_outdated": True}
+        q_nos = [str(v).strip() for v in (body.get("quotation_nos") or []) if str(v).strip()]
+        return {
+            "quotation_nos": q_nos,
+            "last_row": int(body.get("last_row") or 1),
+            "sheet": str(body.get("sheet") or "Qotations"),
+            "apps_script_outdated": False,
+        }
+
     def _apply_local_upsert(self, enriched: dict[str, Any], body: dict[str, Any]) -> None:
         row_num_raw = body.get("row_num")
         if not row_num_raw:
@@ -851,6 +883,13 @@ class GoogleSheetService(BaseSheetService):
                 except ValueError:
                     # Row already absent in Google Sheet; safe to dequeue cleanly.
                     pass
+            elif op == "save_quotation":
+                body = self._send_quotation_http(payload)
+                self.quotation_sync_warning = ""
+                actual_row = int(body.get("row_num") or 0)
+                q_no = str(body.get("quotation_no") or payload.get("quotation_no") or "").strip()
+                if actual_row and q_no and hasattr(self._outbox_db, "update_quotation_gsheet_row"):
+                    self._outbox_db.update_quotation_gsheet_row(q_no, actual_row)
 
     def flush_outbox(self) -> None:
         if self._outbox_db is None:
@@ -888,14 +927,111 @@ class GoogleSheetService(BaseSheetService):
                             "already belongs to another vehicle" in lower
                             or "invalid token" in lower
                             or ("required" in lower and "job card" in lower)
+                            or "unknown action" in lower
                         ):
-                            # Non-retryable validation failure: drop so queue stays unblocked
+                            if "unknown action" in lower and "savequotation" in lower:
+                                self.quotation_sync_warning = ""
+                            # Non-retryable failure: drop so queue stays unblocked
                             self._outbox_db.complete_outbox(item["id"])
                             continue
                         wait_s = min(30.0, float(2 ** min(int(item.get("attempts") or 0), 4)))
                 if wait_s > 0.0:
                     time.sleep(wait_s)
                     break
+
+    def _send_quotation_http(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if not self.webapp_url:
+            raise RuntimeError("Google Sheet Web App URL is not configured.")
+        http_payload = dict(payload)
+        if http_payload.get("date_iso"):
+            http_payload["date_iso"] = self._format_http_date_for_gsheet(http_payload["date_iso"])
+        req_body = {
+            "action": "saveQuotation",
+            "token": self.token,
+            "payload": http_payload,
+        }
+        with httpx.Client(follow_redirects=True, timeout=60.0) as client:
+            resp = client.post(self.webapp_url, json=req_body)
+            resp.raise_for_status()
+            body = resp.json()
+        if not isinstance(body, dict) or not body.get("ok"):
+            raise RuntimeError(body.get("error") if isinstance(body, dict) else "Google Sheet quotation save failed")
+        return body
+
+    def save_quotation(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if not self.webapp_url:
+            raise RuntimeError("Google Sheet Web App URL is not configured.")
+        with self._write_lock:
+            try:
+                body = self._send_quotation_http(payload)
+            except Exception as exc:
+                err = str(exc)
+                if "unknown action" in err.lower():
+                    self.quotation_sync_warning = ""
+                    return {
+                        "ok": False,
+                        "needs_script_update": True,
+                        "warning": "",
+                        "quotation_no": payload.get("quotation_no", ""),
+                        "sheet": "Qotations",
+                    }
+                raise
+            self.quotation_sync_warning = ""
+            actual_row = int(body.get("row_num") or 0)
+            q_no = str(body.get("quotation_no") or payload.get("quotation_no") or "").strip()
+            if actual_row and q_no and self._outbox_db is not None and hasattr(self._outbox_db, "update_quotation_gsheet_row"):
+                self._outbox_db.update_quotation_gsheet_row(q_no, actual_row)
+            return {
+                "ok": True,
+                "action": body.get("action", "saved_quotation"),
+                "row_num": actual_row or body.get("row_num"),
+                "quotation_no": q_no,
+                "sheet": body.get("sheet", "Qotations"),
+            }
+
+    def delete_quotation(self, quotation_no: str, row_num: int | None = None) -> dict[str, Any]:
+        if not self.webapp_url:
+            raise RuntimeError("Google Sheet Web App URL is not configured.")
+        req_body = {
+            "action": "deleteQuotation",
+            "token": self.token,
+            "payload": {
+                "quotation_no": str(quotation_no or "").strip(),
+                "row_num": int(row_num) if row_num else None,
+            },
+        }
+        with self._write_lock:
+            try:
+                with httpx.Client(follow_redirects=True, timeout=60.0) as client:
+                    resp = client.post(self.webapp_url, json=req_body)
+                    resp.raise_for_status()
+                    body = resp.json()
+                if not isinstance(body, dict) or not body.get("ok"):
+                    raise RuntimeError(
+                        body.get("error") if isinstance(body, dict) else "Google Sheet quotation delete failed"
+                    )
+            except Exception as exc:
+                err = str(exc)
+                if "unknown action" in err.lower():
+                    self.quotation_sync_warning = ""
+                    return {
+                        "ok": False,
+                        "needs_script_update": True,
+                        "warning": "",
+                        "quotation_no": str(quotation_no or "").strip(),
+                        "deleted_row": None,
+                        "sheet": "Qotations",
+                    }
+                raise
+            self.quotation_sync_warning = ""
+            return {
+                "ok": True,
+                "action": body.get("action", "deleted_quotation"),
+                "deleted_row": body.get("deleted_row"),
+                "already_absent": bool(body.get("already_absent")),
+                "quotation_no": str(quotation_no or "").strip(),
+                "sheet": body.get("sheet", "Qotations"),
+            }
 
     def upsert_visit(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not self.webapp_url:

@@ -77,6 +77,31 @@ class ShopDatabase:
                     last_error TEXT DEFAULT '',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS quotations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    quotation_no TEXT NOT NULL,
+                    date_iso TEXT NOT NULL,
+                    name TEXT DEFAULT '',
+                    vehicle_no TEXT DEFAULT '',
+                    care_of TEXT DEFAULT '',
+                    gst_pct REAL DEFAULT 18,
+                    items_json TEXT DEFAULT '[]',
+                    total_qty REAL DEFAULT 0,
+                    subtotal_amount REAL DEFAULT 0,
+                    sgst_total REAL DEFAULT 0,
+                    cgst_total REAL DEFAULT 0,
+                    rounded REAL DEFAULT 0,
+                    grand_total REAL DEFAULT 0,
+                    amount_words TEXT DEFAULT '',
+                    terms_json TEXT DEFAULT '[]',
+                    action_type TEXT DEFAULT 'PRINT',
+                    gsheet_row INTEGER,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_quotations_qno ON quotations(quotation_no);
+                CREATE INDEX IF NOT EXISTS idx_quotations_date ON quotations(date_iso);
                 """
             )
             existing_cols = {
@@ -452,3 +477,121 @@ class ShopDatabase:
             self.upsert_customer_email(mobile, email, name, address)
 
         return self._row_to_dict(saved)
+
+    @staticmethod
+    def _quotation_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        d["items"] = json.loads(d.pop("items_json") or "[]")
+        d["terms"] = json.loads(d.pop("terms_json") or "[]")
+        return d
+
+    def get_next_quotation_no(self) -> str:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT quotation_no FROM quotations ORDER BY id DESC LIMIT 200").fetchall()
+            max_num = 0
+            for r in rows:
+                qno = str(r["quotation_no"] or "").strip()
+                if qno.upper().startswith("Q-"):
+                    part = qno[2:].strip()
+                    if part.isdigit():
+                        max_num = max(max_num, int(part))
+                elif qno.isdigit():
+                    max_num = max(max_num, int(qno))
+            return f"Q-{max_num + 1}"
+
+    def save_quotation(self, data: dict[str, Any]) -> dict[str, Any]:
+        now = dt.datetime.now().isoformat(timespec="seconds")
+        qid = data.get("id")
+        quotation_no = str(data.get("quotation_no") or "").strip() or self.get_next_quotation_no()
+        date_iso = str(data.get("date_iso") or dt.date.today().isoformat()).strip()
+        items_json = json.dumps(data.get("items") or [])
+        terms_json = json.dumps(data.get("terms") or [])
+        fields = {
+            "quotation_no": quotation_no,
+            "date_iso": date_iso,
+            "name": str(data.get("name") or "").strip().upper(),
+            "vehicle_no": str(data.get("vehicle_no") or "").strip().upper(),
+            "care_of": str(data.get("care_of") or "").strip().upper(),
+            "gst_pct": float(data.get("gst_pct") if data.get("gst_pct") is not None else 18),
+            "items_json": items_json,
+            "total_qty": float(data.get("total_qty") or 0),
+            "subtotal_amount": float(data.get("subtotal_amount") or 0),
+            "sgst_total": float(data.get("sgst_total") or 0),
+            "cgst_total": float(data.get("cgst_total") or 0),
+            "rounded": float(data.get("rounded") or 0),
+            "grand_total": float(data.get("grand_total") or 0),
+            "amount_words": str(data.get("amount_words") or "").strip(),
+            "terms_json": terms_json,
+            "action_type": str(data.get("action_type") or "PRINT").strip().upper(),
+            "gsheet_row": data.get("gsheet_row"),
+            "updated_at": now,
+        }
+        with self._lock, self._connect() as conn:
+            existing = None
+            if qid is not None:
+                existing = conn.execute("SELECT id FROM quotations WHERE id = ?", (int(qid),)).fetchone()
+            if existing:
+                row_id = int(existing["id"])
+                set_clause = ", ".join(f"{k} = ?" for k in fields)
+                conn.execute(
+                    f"UPDATE quotations SET {set_clause} WHERE id = ?",
+                    list(fields.values()) + [row_id],
+                )
+            else:
+                fields["created_at"] = now
+                cols = ", ".join(fields.keys())
+                placeholders = ", ".join("?" for _ in fields)
+                cur = conn.execute(
+                    f"INSERT INTO quotations ({cols}) VALUES ({placeholders})",
+                    list(fields.values()),
+                )
+                row_id = int(cur.lastrowid)
+            saved = conn.execute("SELECT * FROM quotations WHERE id = ?", (row_id,)).fetchone()
+        return self._quotation_row_to_dict(saved)
+
+    def list_quotations(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM quotations ORDER BY id DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+            return [self._quotation_row_to_dict(r) for r in rows]
+
+    def get_quotation_by_id(self, qid: int) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM quotations WHERE id = ?", (int(qid),)).fetchone()
+            return self._quotation_row_to_dict(row) if row else None
+
+    def update_quotation_gsheet_row(self, quotation_no: str, gsheet_row: int) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE quotations SET gsheet_row = ? WHERE quotation_no = ?",
+                (int(gsheet_row), str(quotation_no).strip()),
+            )
+
+    def list_unsynced_quotations(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM quotations WHERE gsheet_row IS NULL ORDER BY id ASC"
+            ).fetchall()
+            return [self._quotation_row_to_dict(r) for r in rows]
+
+    def delete_quotation(self, qid: int) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM quotations WHERE id = ?", (int(qid),)).fetchone()
+            if not row:
+                return None
+            item = self._quotation_row_to_dict(row)
+            conn.execute("DELETE FROM quotations WHERE id = ?", (int(qid),))
+            return item
+
+    def sync_deleted_quotation_row(self, deleted_row: int) -> None:
+        row_num = int(deleted_row)
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE quotations SET gsheet_row = NULL WHERE gsheet_row = ?",
+                (row_num,),
+            )
+            conn.execute(
+                "UPDATE quotations SET gsheet_row = gsheet_row - 1 WHERE gsheet_row > ?",
+                (row_num,),
+            )
