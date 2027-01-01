@@ -2307,6 +2307,7 @@
     $("quotFormGrandTotal").textContent = `₹ ${formatIndianDecimal(q.grandTotal)}`;
     $("quotFormWords").textContent = q.amountWords;
 
+    if ($("qsQuotNo")) $("qsQuotNo").textContent = q.quotation_no || "";
     $("qsDate").textContent = formatQuotDateDisplay(q.date_iso);
     $("qsName").textContent = q.name;
     $("qsVehicleNo").textContent = q.vehicle_no;

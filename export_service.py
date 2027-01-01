@@ -946,13 +946,13 @@ def generate_quotation_pdf(data: dict[str, Any], include_stamp: bool = False) ->
     c.drawRightString(right, rule_y + 1.8 * mm, "LAKSHMI SAHASRA TYRE ZONE")
 
     c.setFillColor(colors.black)
-    c.setFont(FONT_LH_SUB, 12.2)
+    c.setFont(FONT_LH_ADDR, 12.5)
     c.drawRightString(right, rule_y - 5.2 * mm, "MRF TYRES AND SERVICE FRANCHISE")
 
-    c.setFont(FONT_LH_ADDR, 10.2)
+    c.setFont(FONT_LH_ADDR, 11.7)
     c.drawRightString(
         right,
-        rule_y - 9.4 * mm,
+        rule_y - 9.8 * mm,
         "12-4-102/2,Pudimadaka Road, Near Visakha Dairy Zonal Office, Anakapalli - 531 001",
     )
 
@@ -963,19 +963,29 @@ def generate_quotation_pdf(data: dict[str, Any], include_stamp: bool = False) ->
         (FONT_LH_CONT_BOLD, "Email : "),
         (FONT_LH_CONT, "mrfakp@gmail.com"),
     ]
-    total_cw = sum(c.stringWidth(txt, fnt, 9.4) for fnt, txt in contact_parts)
+    total_cw = sum(c.stringWidth(txt, fnt, 10.9) for fnt, txt in contact_parts)
     cx_pos = right - total_cw
-    cy_pos = rule_y - 13.5 * mm
+    cy_pos = rule_y - 14.3 * mm
     for fnt, txt in contact_parts:
-        c.setFont(fnt, 9.4)
+        c.setFont(fnt, 10.9)
         c.drawString(cx_pos, cy_pos, txt)
-        cx_pos += c.stringWidth(txt, fnt, 9.4)
+        cx_pos += c.stringWidth(txt, fnt, 10.9)
 
-    # QUOTATION title & Date
+    # QUOTATION title, Quotation No (left) & Date (right)
     y = h - 55 * mm
     c.setFont(FONT_QUOT_COMIC_BOLD, 13.5)
     c.drawCentredString(left + cw / 2.0, y, "QUOTATION")
     y -= 6.5 * mm
+
+    qno_val = str(data.get("quotation_no") or "").strip().upper()
+    if qno_val:
+        qno_lbl = "Quotation No:  "
+        c.setFont(FONT_QUOT_COMIC_BOLD, 10.0)
+        c.drawString(left + 2 * mm, y, qno_lbl)
+        qno_lbl_w = c.stringWidth(qno_lbl, FONT_QUOT_COMIC_BOLD, 10.0)
+        c.setFont(serif, 10.2)
+        c.drawString(left + 2 * mm + qno_lbl_w, y, qno_val)
+
     date_txt = _fmt_quot_date(str(data.get("date_iso") or ""))
     date_val_w = c.stringWidth(date_txt, serif, 10.2)
     lbl_txt = "Date:   "
